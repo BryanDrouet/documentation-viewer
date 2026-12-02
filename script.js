@@ -5,6 +5,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const FALLBACK_FILES = [
         "Cours/APIs.md",
         "Cours/Workflow.md",
+        "Cours/Connexion-Domaine-CIEL.md",
         "Cours/Pentest-Active-Directory.md", 
         "ClubRadio-Mauléon/Une-Famille-en-Or_Le-Brief.md",
         "ClubRadio-Mauléon/Une-Famille-en-Or_Les-réponses.tsv"
