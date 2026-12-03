@@ -3,7 +3,7 @@
 > **Fiche pratique — BTS CIEL-IR**
 > Mis à jour : décembre 2026
 
-> 💡 **Objectif** — Transformer n'importe quelle application console C++ en application fenêtrée moderne (thème sombre, fenêtre redimensionnable, bouton Copier) sous **Visual Studio 2022** grâce à un en-tête unique (`InterfaceGUI.h`), sans droits administrateur et en ajoutant simplement **`GUI();`** dans `int main()`, que le projet utilise ou non des arguments (`argc` / `argv`).
+> 💡 **Objectif** — Transformer n'importe quelle application console C++ en application fenêtrée moderne sous **Visual Studio 2022** grâce à un fichier d'en-tête unique (`InterfaceGUI.h`), sans droits administrateur, sans installation externe, et en ajoutant simplement **`GUI();`** dans `main()` — que le programme utilise des arguments (`argc` / `argv`) ou non.
 
 ---
 
@@ -12,31 +12,34 @@
 1. [Principe de fonctionnement](#1-principe-de-fonctionnement)
 2. [Étape 1 — Créer la bibliothèque commune `InterfaceGUI.h`](#2-étape-1--créer-la-bibliothèque-commune-interfaceguih)
 3. [Étape 2 — Déclarer la bibliothèque par défaut dans Visual Studio 2022](#3-étape-2--déclarer-la-bibliothèque-par-défaut-dans-visual-studio-2022)
-4. [Étape 3 — Utilisation universelle dans `int main()`](#4-étape-3--utilisation-universelle-dans-int-main)
-5. [Changer de poste informatique (portabilité OneDrive)](#5-changer-de-poste-informatique-portabilité-onedrive)
-6. [Dépannage rapide](#6-dépannage-rapide)
-7. [Résumé — Ce qu'il faut retenir](#7-résumé--ce-quil-faut-retenir)
+4. [Étape 3 — Utilisation dans un projet (avec ou sans arguments)](#4-étape-3--utilisation-dans-un-projet-avec-ou-sans-arguments)
+5. [Personnalisation de l'interface](#5-personnalisation-de-linterface)
+6. [Changer de poste informatique (portabilité)](#6-changer-de-poste-informatique-portabilité)
+7. [Dépannage rapide](#7-dépannage-rapide)
+8. [Résumé — Ce qu'il faut retenir](#8-résumé--ce-quil-faut-retenir)
 
 ---
 
 ## 1. Principe de fonctionnement
 
-L'en-tête **`InterfaceGUI.h`** s'appuie directement sur l'**API Win32** et **DWM** intégrées à Windows (aucune installation externe requise) pour remplacer automatiquement la console noire par une fenêtre graphique :
+Plutôt que de réécrire chaque projet console avec une bibliothèque graphique lourde, l'en-tête **`InterfaceGUI.h`** s'appuie directement sur l'**API Win32** et **DWM** (*Desktop Window Manager*) intégrées à Windows :
 
-1. **Détection automatique du contexte :** La fonction `GUI()` récupère seule le nom de l'exécutable comme titre de fenêtre ainsi que les éventuels arguments passés au programme (`__argc` et `__argv`).
-2. **Thread d'interface dédié :** La fenêtre s'ouvre en arrière-plan dès l'appel à `GUI();` et reste ouverte à la fin du `main()` jusqu'à ce que tu la fermes.
-3. **Redirection en temps réel de `cout` :** Tout ce que ton programme affiche avec `cout` apparaît instantanément dans la zone de sortie graphique, avec la possibilité de relancer le programme avec de nouveaux arguments (bouton **Relancer** ou touche **Entrée**) ou de copier le résultat (bouton **Copier**).
+1. **Masquage automatique de la console :** Dès l'appel à `GUI();`, la fenêtre noire du terminal est fermée (`FreeConsole()`) et remplacée par une fenêtre Windows native au thème sombre.
+2. **Thread graphique indépendant :** La fenêtre tourne dans un fil d'exécution dédié (`std::thread`) et maintient le programme ouvert à la fin de `main()` jusqu'à ce que l'utilisateur ferme la fenêtre.
+3. **Redirection en direct de `cout` :** Tout ce qui est envoyé dans `cout` s'affiche instantanément dans la zone de sortie de la fenêtre.
+4. **Détection automatique des arguments :** La bibliothèque lit directement les variables internes de Visual Studio (`__argc` et `__argv`). Un champ en haut de la fenêtre permet de saisir ou modifier les arguments et de relancer le programme d'un clic (ou avec la touche **Entrée**), sans changer une seule ligne de code entre un projet avec arguments et un projet sans arguments.
 
 ```
-[int main() + GUI();] ──▶ [Redirection cout] ──▶ [Fenêtre graphique Windows]
+[Appel GUI();] ──▶ [Fermeture console] ──▶ [Ouverture fenêtre Win32]
+                                                    │
+[Champ Arguments (argv)] ──▶ [Code main() + cout] ──┴──▶ [Zone d'affichage]
 ```
 
 ---
 
 ## 2. Étape 1 — Créer la bibliothèque commune `InterfaceGUI.h`
 
-Enregistre ce fichier **une seule fois** dans ton dossier synchronisé OneDrive :
-`C:\Users\bdrouet\OneDrive - Saint Gabriel-Saint Michel\2026-2027\Cano\InterfaceGUI.h`
+Crée un dossier dédié à tes bibliothèques C++ personnelles dans ton espace utilisateur ou ton espace cloud synchronisé (par exemple : `C:\Users\<VotreNom>\Documents\BibliothequesCPP\`), puis enregistre à l'intérieur le fichier **`InterfaceGUI.h`** avec le code complet suivant :
 
 ```cpp
 #pragma once
@@ -405,36 +408,34 @@ inline void GUI(const char* titreFenetre = nullptr)
 
 ## 3. Étape 2 — Déclarer la bibliothèque par défaut dans Visual Studio 2022
 
-Pour rendre `#include <InterfaceGUI.h>` accessible dans **tous tes projets** (actuels et futurs) sans avoir besoin des droits administrateur sur les postes de l'établissement, place un fichier **`Directory.Build.props`** à la racine de ton dossier de projets Visual Studio.
+Pour que `#include <InterfaceGUI.h>` soit reconnu automatiquement dans **tous tes projets Visual Studio 2022** sans droits administrateur, on utilise le mécanisme natif MSBuild **`Directory.Build.props`**.
 
-1. Ouvre l'Explorateur de fichiers Windows et va dans le dossier racine de tes dépôts Visual Studio :
+1. Ouvre l'Explorateur de fichiers Windows et rends-toi dans le dossier racine où Visual Studio stocke tes projets :
    ```text
-   C:\Users\bdrouet\source\repos
+   C:\Users\<VotreNom>\source\repos
    ```
-2. Crée un nouveau fichier nommé exactement **`Directory.Build.props`** *(vérifie que l'extension est bien `.props` et non `.props.txt`)*.
-3. Ouvre ce fichier avec Notepad++ ou le Bloc-notes, colle le contenu suivant et enregistre (`Ctrl + S`) :
+2. Crée un nouveau fichier texte et renomme-le exactement **`Directory.Build.props`** *(veillez à bien remplacer l'extension `.txt` par `.props`)*.
+3. Ouvre `Directory.Build.props` avec un éditeur de texte (Bloc-notes, Notepad++, VS Code), colle le bloc XML suivant en adaptant le chemin vers ton dossier `BibliothequesCPP`, puis enregistre (`Ctrl + S`) :
 
 ```xml
 <Project>
   <PropertyGroup>
-    <IncludePath>$(USERPROFILE)\OneDrive - Saint Gabriel-Saint Michel\2026-2027\Cano;$(IncludePath)</IncludePath>
+    <IncludePath>$(USERPROFILE)\Documents\BibliothequesCPP;$(IncludePath)</IncludePath>
   </PropertyGroup>
 </Project>
 ```
 
-> 💡 **Pourquoi `$(USERPROFILE)` ?** Cette variable s'adapte automatiquement au nom de ta session Windows sur n'importe quel PC, sans avoir à modifier le chemin.
+> 💡 **Astuce portabilité :** L'utilisation de la macro **`$(USERPROFILE)`** (au lieu d'écrire `C:\Users\VotreNom`) permet au fichier de fonctionner automatiquement sur n'importe quel compte utilisateur Windows.
 
-4. Si un projet est déjà ouvert dans Visual Studio 2022 : dans l'**Explorateur de solutions**, fais un clic droit sur le projet > **Décharger le projet**, puis clic droit > **Recharger le projet**.
+4. Si un projet était déjà ouvert dans Visual Studio 2022 : dans l'**Explorateur de solutions**, fais un clic droit sur le projet > **Décharger le projet**, puis clic droit > **Recharger le projet**.
 
 ---
 
-## 4. Étape 3 — Utilisation universelle dans `int main()`
+## 4. Étape 3 — Utilisation dans un projet (avec ou sans arguments)
 
-Tu n'as **aucune modification structurelle** à faire sur tes codes existants et **aucune différence** entre un projet sans arguments et un projet avec arguments :
-1. Ajoute `#include <InterfaceGUI.h>` en haut de ton fichier principal.
-2. Appelle simplement **`GUI();`** au tout début de ton `main()`.
+L'intégration est **strictement identique** quel que soit le projet : il suffit d'ajouter `#include <InterfaceGUI.h>` en haut du fichier principal et d'appeler **`GUI();`** au début de `main()`.
 
-### Exemple 1 : Programme classique sans arguments (`Hello World`)
+### Exemple général : programme « Hello World » sans arguments
 
 ```cpp
 #include <InterfaceGUI.h>
@@ -447,16 +448,17 @@ int main()
     GUI();
 
     cout << "Hello World !" << endl;
-    cout << "Interface graphique active." << endl;
+    cout << "Interface graphique activee avec succes." << endl;
+
     return 0;
 }
 ```
 
-### Exemple 2 : Programme avec arguments (`argc` / `argv`)
+### Exemple avec arguments en ligne de commande (`argc` / `argv`)
+
+Aucune modification n'est requise dans l'appel à `GUI();` : la bibliothèque détecte automatiquement les arguments passés au programme.
 
 ```cpp
-#define _CRT_SECURE_NO_WARNINGS
-#include "segmentation.h"
 #include <InterfaceGUI.h>
 #include <iostream>
 
@@ -466,66 +468,74 @@ int main(int argc, char* argv[])
 {
     GUI();
 
-    char ligneCommande[500];
-    int pos = 0;
-
+    cout << "Nombre d'arguments recus : " << argc - 1 << endl;
     for (int i = 1; i < argc; i++)
     {
-        for (int j = 0; argv[i][j] != '\0'; j++)
-        {
-            ligneCommande[pos++] = argv[i][j];
-        }
-        if (i < argc - 1) ligneCommande[pos++] = ' ';
+        cout << "Argument [" << i << "] : " << argv[i] << endl;
     }
-    ligneCommande[pos] = '\0';
 
-    char** ListToken = new char* [pos + 1] {};
-
-    int nbMots = segmenterChaine(ligneCommande, ListToken);
-    afficherTokens(ListToken, nbMots);
-
-    delete[] ListToken;
     return 0;
 }
 ```
 
-> 💡 **Option :** Le titre de la fenêtre reprend automatiquement le nom de ton projet (`.exe`). Si tu veux afficher un titre différent sur un projet précis, passe-le simplement entre parenthèses : `GUI("Mon Titre Personnalise");`.
-
-### Utilisation de la fenêtre au quotidien
-1. Lance ton projet avec **`F5`** (ou **Débogeur Windows local**).
-2. Pour tester un programme nécessitant des arguments : tape tes arguments dans le champ **Arguments de lancement** en haut (ex. `Bonjour Les IR2`), puis appuie sur **Entrée** ou clique sur **Relancer**.
-3. Clique sur **Copier** pour copier l'intégralité du texte affiché dans le presse-papiers.
-
----
-
-## 5. Changer de poste informatique (portabilité OneDrive)
-
-Comme `InterfaceGUI.h` est hébergé sur ton **OneDrive**, il est synchronisé sur toutes les machines sur lesquelles tu ouvres ta session :
-
-1. Conserve une copie du fichier **`Directory.Build.props`** dans ton dossier OneDrive (`Cano`).
-2. Lorsque tu t'installes sur un nouvel ordinateur, copie simplement `Directory.Build.props` dans `C:\Users\<ta_session>\source\repos\`.
-3. Tous tes projets Visual Studio 2022 reconnaîtront immédiatement `#include <InterfaceGUI.h>` sans aucun réglage supplémentaire.
+### Utilisation de la fenêtre à l'exécution
+1. Lance le programme dans Visual Studio 2022 avec **`F5`** (ou **Débogeur Windows local**).
+2. La fenêtre s'ouvre avec le nom de ton exécutable comme titre et affiche immédiatement la sortie de `cout`.
+3. Pour tester des arguments : tape-les dans le champ **Arguments de lancement** (séparés par des espaces) et appuie sur **Entrée** ou clique sur **Relancer**.
+4. Clique sur **Copier** pour copier l'intégralité de la sortie dans le presse-papiers Windows.
 
 ---
 
-## 6. Dépannage rapide
+## 5. Personnalisation de l'interface
+
+### 5.1 Définir un titre de fenêtre personnalisé
+Par défaut, `GUI();` utilise le nom du fichier `.exe`. Tu peux passer un titre personnalisé entre guillemets si tu le souhaites :
+
+```cpp
+GUI("Analyseur de trames reseau");
+```
+
+### 5.2 Modifier les dimensions ou les couleurs dans `InterfaceGUI.h`
+Si tu veux adapter le style visuel pour tous tes projets en une seule fois, modifie directement ces lignes dans `InterfaceGUI.h` :
+
+| Élément | Ligne dans `InterfaceGUI.h` | Valeur par défaut |
+|---|---|---|
+| **Taille initiale de la fenêtre** | `CreateWindowExA(..., 680, 460, ...)` | `680` px de large × `460` px de haut |
+| **Couleur de fond principale** | `etat.brushBg = CreateSolidBrush(RGB(24, 24, 27));` | Gris anthracite foncé (`#18181B`) |
+| **Couleur des zones de texte** | `etat.brushSurface = CreateSolidBrush(RGB(39, 39, 42));` | Gris ardoise (`#27272A`) |
+| **Couleur du bouton principal** | `RGB(37, 99, 235)` | Bleu (`#2563EB`) |
+| **Police de la console** | `CreateFontA(16, ..., "Consolas")` | `Consolas` taille `16` |
+
+---
+
+## 6. Changer de poste informatique (portabilité)
+
+Si tu travailles sur plusieurs postes (PC personnel, ordinateurs d'une salle de TP) :
+
+1. Place le dossier contenant `InterfaceGUI.h` dans un espace synchronisé (OneDrive, Google Drive, clé USB ou dépôt Git).
+2. Conserve une copie de ton fichier **`Directory.Build.props`** dans ce même dossier.
+3. Sur chaque nouveau poste, copie simplement `Directory.Build.props` dans `C:\Users\<VotreNom>\source\repos\`. Tous tes projets Visual Studio 2022 reconnaîtront immédiatement `#include <InterfaceGUI.h>`.
+
+---
+
+## 7. Dépannage rapide
 
 | Problème | Cause probable | Solution |
 |---|---|---|
-| `Impossible d'ouvrir le fichier source "InterfaceGUI.h"` | Le projet était ouvert avant la création de `Directory.Build.props` ou le fichier s'appelle `.props.txt`. | Vérifie l'extension `.props`, puis fais clic droit sur le projet > **Décharger** > **Recharger le projet**. |
-| Le texte ne s'affiche pas dans la fenêtre | Le programme utilise `printf` au lieu de `cout`, ou un saut de ligne manque à la fin. | `InterfaceGUI.h` capture le flux C++ `cout` : utilise `cout << ... << endl;`. |
-| La fenêtre se ferme immédiatement après un clic sur **Relancer** | Tu as lancé le programme avec le débogueur Visual Studio (`F5`) qui surveille uniquement le premier processus. | Lance sans débogage (**`Ctrl + F5`**) pour tester le bouton **Relancer** en continu. |
-| Caractères accentués mal affichés (`é`, `à`) | Encodage console vs encodage Windows ANSI (`1252`). | Évite les accents dans les `cout` ou enregistre le fichier `.cpp` en **Windows-1252**. |
+| `Impossible d'ouvrir le fichier source "InterfaceGUI.h"` | Le projet était ouvert avant la création de `Directory.Build.props` ou le fichier porte une double extension `.props.txt`. | Vérifie que l'extension est bien `.props`, puis fais clic droit sur le projet > **Décharger le projet** > **Recharger le projet**. |
+| La sortie `cout` n'apparaît pas | Le programme utilise la fonction C `printf()` au lieu de `cout`, ou `GUI();` a été appelé après les `cout`. | Place toujours **`GUI();` en première ligne** de `main()` et utilise `cout << ...`. |
+| Les caractères accentués s'affichent mal (`é`, `à`) | Différence d'encodage entre le fichier source UTF-8 et l'API ANSI Windows (`CreateWindowA`). | Enregistre ton fichier `.cpp` en **Windows-1252** ou remplace `CreateWindowA` / `SetWindowTextA` par les variantes Unicode (`W`) si besoin. |
+| La fenêtre se ferme immédiatement | L'appel à `GUI();` a été oublié ou placé dans une condition non exécutée. | Vérifie que `GUI();` est bien exécuté avant le `return 0;` de `main()`. |
 
 ---
 
-## 7. Résumé — Ce qu'il faut retenir
+## 8. Résumé — Ce qu'il faut retenir
 
 | Élément | Rôle |
 |---|---|
-| **`InterfaceGUI.h`** | Bibliothèque maison unique stockée sur OneDrive qui gère la fenêtre sombre Windows, le bouton Copier, les arguments et la redirection de `cout`. |
-| **`Directory.Build.props`** | Fichier placé dans `source\repos` qui déclare automatiquement ton dossier OneDrive dans Visual Studio 2022 sans droits admin. |
-| **`GUI();`** | L'unique instruction à ajouter au début de `int main()` (avec ou sans `argc`/`argv`) pour activer l'interface graphique. |
+| **`InterfaceGUI.h`** | En-tête C++ autonome (Win32 + DWM) qui crée la fenêtre sombre et redirige `cout`. |
+| **`Directory.Build.props`** | Fichier MSBuild placé dans `source\repos` qui déclare automatiquement ton dossier de bibliothèques dans tous tes projets Visual Studio 2022 sans droits administrateur. |
+| **`GUI();`** | L'unique instruction à ajouter en début de `int main()`, identique pour les programmes avec ou sans arguments. |
 
 ---
 
