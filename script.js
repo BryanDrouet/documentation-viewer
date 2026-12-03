@@ -3,13 +3,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const THEME_KEY = "md_reader_theme_v1";
     const LAST_DOC_KEY = "md_reader_last_doc_v1";
     const FALLBACK_FILES = [
-        "Cours/APIs.md",
         "Cours/Workflow.md",
-        "Cours/Connexion-Domaine-CIEL.md",
-        "Tutos/Pentest-Active-Directory.md",
+        "Cours/APIs.md",
+        "Cours/Pentest-Active-Directory.md",
+        "Tutos/Connexion-Domaine-CIEL.md",
         "Tutos/Creer-GUI-commun-C++.md",
-        "ClubRadio-Mauléon/Une-Famille-en-Or_Le-Brief.md",
-        "ClubRadio-Mauléon/Une-Famille-en-Or_Les-réponses.tsv"
+        "ClubRadio-Mauléon/Une-Famille-en-Or_Les-réponses.tsv",
+        "ClubRadio-Mauléon/Une-Famille-en-Or_Le-Brief.md"
     ];
     const SUPPORTED_EXTENSIONS = new Set(["md", "txt", "csv", "tsv"]);
     const CANDIDATE_DIRS = ["./", "Cours/", "ClubRadio-Mauléon/"];
