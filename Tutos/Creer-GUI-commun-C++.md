@@ -53,11 +53,13 @@ Crée un dossier dédié à tes bibliothèques C++ personnelles dans ton espace 
 #include <sstream>
 #include <thread>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(linker, "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
 
 using namespace std;
 using namespace Gdiplus;
@@ -657,9 +659,12 @@ inline void GUI(const char* titreFenetre, bool afficherConsole)
     etat.debugConsole = afficherConsole;
     etat.argsInitiaux = extraireArgumentsBruts();
 
-    if (!afficherConsole)
+    if (afficherConsole)
     {
-        FreeConsole();
+        AllocConsole();
+        FILE* fOut = nullptr;
+        freopen_s(&fOut, "CONOUT$", "w", stdout);
+        cout.clear();
     }
 
     etat.ancienCout = cout.rdbuf();
