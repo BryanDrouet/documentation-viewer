@@ -45,14 +45,17 @@ Crée un dossier dédié à tes bibliothèques C++ personnelles dans ton espace 
 #pragma once
 #include <windows.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
 #include <iostream>
 #include <streambuf>
 #include <string>
+#include <sstream>
 #include <thread>
 #include <atomic>
 #include <cstdlib>
 
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "uxtheme.lib")
 
 using namespace std;
 
@@ -108,7 +111,6 @@ struct EtatGUI
     HWND hInput = NULL;
     HWND hBtnRun = NULL;
     HWND hLabelOut = NULL;
-    HWND hBtnCopy = NULL;
     HWND hOutput = NULL;
     HFONT fontUI = NULL;
     HFONT fontBold = NULL;
@@ -130,40 +132,41 @@ inline EtatGUI& getEtatGUI()
     return etat;
 }
 
-inline void relancerProgramme()
+inline void lancerExecution()
 {
     EtatGUI& etat = getEtatGUI();
+
+    RECT rc;
+    if (GetWindowRect(etat.hwnd, &rc))
+    {
+        string pos = to_string(rc.left) + " " + to_string(rc.top) + " " +
+                     to_string(rc.right - rc.left) + " " + to_string(rc.bottom - rc.top);
+        SetEnvironmentVariableA("INTERFACE_GUI_RECT", pos.c_str());
+    }
+
     char buffer[2048];
     GetWindowTextA(etat.hInput, buffer, 2048);
 
     char cheminExe[MAX_PATH];
     GetModuleFileNameA(NULL, cheminExe, MAX_PATH);
 
-    ShellExecuteA(NULL, "open", cheminExe, buffer, NULL, SW_SHOW);
-    ExitProcess(0);
-}
-
-inline void copierSortie()
-{
-    EtatGUI& etat = getEtatGUI();
-    int len = GetWindowTextLengthA(etat.hOutput);
-    if (len <= 0) return;
-
-    string texte(len + 1, '\0');
-    GetWindowTextA(etat.hOutput, &texte[0], len + 1);
-
-    if (OpenClipboard(etat.hwnd))
+    string cmd = "\"" + string(cheminExe) + "\"";
+    if (buffer[0] != '\0')
     {
-        EmptyClipboard();
-        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len + 1);
-        if (hMem)
-        {
-            memcpy(GlobalLock(hMem), texte.c_str(), len + 1);
-            GlobalUnlock(hMem);
-            SetClipboardData(CF_TEXT, hMem);
-        }
-        CloseClipboard();
-        SetWindowTextA(etat.hBtnCopy, "Copie !");
+        cmd += " ";
+        cmd += buffer;
+    }
+
+    STARTUPINFOA si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+
+    if (CreateProcessA(NULL, &cmd[0], NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        WaitForInputIdle(pi.hProcess, 150);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        ExitProcess(0);
     }
 }
 
@@ -171,7 +174,7 @@ inline LRESULT CALLBACK InputSubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, L
 {
     if (uMsg == WM_KEYDOWN && wParam == VK_RETURN)
     {
-        relancerProgramme();
+        lancerExecution();
         return 0;
     }
     if (uMsg == WM_CHAR && wParam == VK_RETURN)
@@ -189,17 +192,15 @@ inline void organiserLayout(HWND hwnd)
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
     int marge = 20;
-    int btnRunW = 115;
-    int btnCopyW = 90;
-    int inputH = 30;
+    int btnRunW = 105;
+    int inputBoxH = 34;
 
     if (etat.hLabelArgs) MoveWindow(etat.hLabelArgs, marge, 16, w - 2 * marge, 20, TRUE);
-    if (etat.hInput) MoveWindow(etat.hInput, marge, 40, w - 2 * marge - btnRunW - 10, inputH, TRUE);
-    if (etat.hBtnRun) MoveWindow(etat.hBtnRun, w - marge - btnRunW, 40, btnRunW, inputH, TRUE);
+    if (etat.hInput) MoveWindow(etat.hInput, marge + 10, 48, w - 2 * marge - btnRunW - 30, 20, TRUE);
+    if (etat.hBtnRun) MoveWindow(etat.hBtnRun, w - marge - btnRunW, 41, btnRunW, inputBoxH, TRUE);
 
-    if (etat.hLabelOut) MoveWindow(etat.hLabelOut, marge, 88, 220, 20, TRUE);
-    if (etat.hBtnCopy) MoveWindow(etat.hBtnCopy, w - marge - btnCopyW, 84, btnCopyW, 24, TRUE);
-    if (etat.hOutput) MoveWindow(etat.hOutput, marge, 114, w - 2 * marge, h - 114 - marge, TRUE);
+    if (etat.hLabelOut) MoveWindow(etat.hLabelOut, marge, 92, w - 2 * marge, 20, TRUE);
+    if (etat.hOutput) MoveWindow(etat.hOutput, marge + 10, 126, w - 2 * marge - 14, h - 126 - marge - 8, TRUE);
 }
 
 inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -217,30 +218,27 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         etat.brushBg = CreateSolidBrush(RGB(24, 24, 27));
         etat.brushSurface = CreateSolidBrush(RGB(39, 39, 42));
 
-        etat.fontUI = CreateFontA(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
         etat.fontBold = CreateFontA(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
         etat.fontCode = CreateFontA(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH, "Consolas");
 
         etat.hLabelArgs = CreateWindowA("STATIC", "Arguments de lancement", WS_VISIBLE | WS_CHILD, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
-        etat.hInput = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", etat.argsInitiaux.c_str(),
+        etat.hInput = CreateWindowA("EDIT", etat.argsInitiaux.c_str(),
             WS_VISIBLE | WS_CHILD | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
-        etat.hBtnRun = CreateWindowA("BUTTON", "Relancer",
+        etat.hBtnRun = CreateWindowA("BUTTON", "Lancer",
             WS_VISIBLE | WS_CHILD | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)1, NULL, NULL);
 
         etat.hLabelOut = CreateWindowA("STATIC", "Sortie du programme", WS_VISIBLE | WS_CHILD, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
-        etat.hBtnCopy = CreateWindowA("BUTTON", "Copier",
-            WS_VISIBLE | WS_CHILD | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)2, NULL, NULL);
-        etat.hOutput = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
+        etat.hOutput = CreateWindowA("EDIT", "",
             WS_VISIBLE | WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
+
+        SetWindowTheme(etat.hOutput, L"DarkMode_Explorer", NULL);
 
         SendMessageA(etat.hLabelArgs, WM_SETFONT, (WPARAM)etat.fontBold, TRUE);
         SendMessageA(etat.hInput, WM_SETFONT, (WPARAM)etat.fontCode, TRUE);
         SendMessageA(etat.hBtnRun, WM_SETFONT, (WPARAM)etat.fontBold, TRUE);
         SendMessageA(etat.hLabelOut, WM_SETFONT, (WPARAM)etat.fontBold, TRUE);
-        SendMessageA(etat.hBtnCopy, WM_SETFONT, (WPARAM)etat.fontUI, TRUE);
         SendMessageA(etat.hOutput, WM_SETFONT, (WPARAM)etat.fontCode, TRUE);
 
         etat.oldInputProc = (WNDPROC)SetWindowLongPtrA(etat.hInput, GWLP_WNDPROC, (LONG_PTR)InputSubclassProc);
@@ -250,8 +248,32 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         etat.prete = true;
         break;
     }
+    case WM_PAINT:
+    {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        int w = rc.right - rc.left;
+        int h = rc.bottom - rc.top;
+        int marge = 20;
+        int btnRunW = 105;
+
+        HPEN penBorder = CreatePen(PS_SOLID, 1, RGB(63, 63, 70));
+        SelectObject(hdc, penBorder);
+        SelectObject(hdc, etat.brushSurface);
+
+        RoundRect(hdc, marge, 41, w - marge - btnRunW - 10, 75, 8, 8);
+        RoundRect(hdc, marge, 118, w - marge, h - marge, 8, 8);
+
+        DeleteObject(penBorder);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
     case WM_SIZE:
         organiserLayout(hwnd);
+        InvalidateRect(hwnd, NULL, TRUE);
         break;
     case WM_GETMINMAXINFO:
     {
@@ -260,6 +282,8 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         mmi->ptMinTrackSize.y = 320;
         break;
     }
+    case WM_CTLCOLORBTN:
+        return (INT_PTR)etat.brushBg;
     case WM_CTLCOLORSTATIC:
     {
         HDC hdc = (HDC)wParam;
@@ -284,18 +308,16 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
     case WM_DRAWITEM:
     {
         DRAWITEMSTRUCT* dis = (DRAWITEMSTRUCT*)lParam;
-        bool isPrimary = (dis->CtlID == 1);
         bool isPressed = (dis->itemState & ODS_SELECTED);
 
-        COLORREF bgColor = isPrimary
-            ? (isPressed ? RGB(29, 78, 216) : RGB(37, 99, 235))
-            : (isPressed ? RGB(82, 82, 91) : RGB(63, 63, 70));
+        FillRect(dis->hDC, &dis->rcItem, etat.brushBg);
 
+        COLORREF bgColor = isPressed ? RGB(29, 78, 216) : RGB(37, 99, 235);
         HBRUSH brush = CreateSolidBrush(bgColor);
         HPEN pen = CreatePen(PS_SOLID, 1, bgColor);
         SelectObject(dis->hDC, brush);
         SelectObject(dis->hDC, pen);
-        RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 6, 6);
+        RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 8, 8);
 
         char texteBtn[64];
         GetWindowTextA(dis->hwndItem, texteBtn, 64);
@@ -308,13 +330,11 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         return TRUE;
     }
     case WM_COMMAND:
-        if (LOWORD(wParam) == 1) relancerProgramme();
-        else if (LOWORD(wParam) == 2) copierSortie();
+        if (LOWORD(wParam) == 1) lancerExecution();
         break;
     case WM_DESTROY:
         DeleteObject(etat.brushBg);
         DeleteObject(etat.brushSurface);
-        DeleteObject(etat.fontUI);
         DeleteObject(etat.fontBold);
         DeleteObject(etat.fontCode);
         PostQuitMessage(0);
@@ -381,8 +401,17 @@ inline void GUI(const char* titreFenetre = nullptr)
         wc.hCursor = LoadCursor(NULL, IDC_ARROW);
         RegisterClassA(&wc);
 
+        int x = CW_USEDEFAULT, y = CW_USEDEFAULT, w = 680, h = 460;
+        char envRect[128];
+        if (GetEnvironmentVariableA("INTERFACE_GUI_RECT", envRect, 128) > 0)
+        {
+            stringstream ss(envRect);
+            ss >> x >> y >> w >> h;
+            SetEnvironmentVariableA("INTERFACE_GUI_RECT", NULL);
+        }
+
         HWND hwnd = CreateWindowExA(0, "InterfaceGUICPP", e.titre.c_str(), WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT, CW_USEDEFAULT, 680, 460, NULL, NULL, hInstance, NULL);
+            x, y, w, h, NULL, NULL, hInstance, NULL);
 
         ShowWindow(hwnd, SW_SHOW);
 
