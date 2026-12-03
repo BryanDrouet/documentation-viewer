@@ -44,84 +44,108 @@ Cette version gère automatiquement **les deux signatures** de programme : **san
 #pragma once
 #include <windows.h>
 #include <iostream>
-#include <sstream>
-#include <vector>
+#include <streambuf>
 #include <string>
+#include <thread>
+#include <atomic>
+#include <cstdlib>
 
 using namespace std;
 
-typedef int (*FonctionMainSansArgs)();
-typedef int (*FonctionMainAvecArgs)(int, char* []);
-
-struct ConfigGUI
+class FluxGUI : public streambuf
 {
-    FonctionMainSansArgs fonctionSansArgs;
-    FonctionMainAvecArgs fonctionAvecArgs;
-    HWND hInput;
+private:
     HWND hOutput;
-    string nomProjet;
+    string tampon;
+
+    void viderTampon()
+    {
+        if (tampon.empty() || hOutput == NULL) return;
+
+        string texteWin;
+        for (char c : tampon)
+        {
+            if (c == '\n') texteWin += "\r\n";
+            else texteWin += c;
+        }
+        tampon.clear();
+
+        int len = GetWindowTextLengthA(hOutput);
+        SendMessageA(hOutput, EM_SETSEL, (WPARAM)len, (LPARAM)len);
+        SendMessageA(hOutput, EM_REPLACESEL, FALSE, (LPARAM)texteWin.c_str());
+    }
+
+protected:
+    int overflow(int c) override
+    {
+        if (c != EOF)
+        {
+            tampon += (char)c;
+            if (c == '\n') viderTampon();
+        }
+        return c;
+    }
+
+    int sync() override
+    {
+        viderTampon();
+        return 0;
+    }
+
+public:
+    FluxGUI(HWND sortie = NULL) : hOutput(sortie) {}
+    void setHandle(HWND sortie) { hOutput = sortie; }
 };
+
+struct EtatGUI
+{
+    HWND hInput = NULL;
+    HWND hOutput = NULL;
+    string titre = "Application C++";
+    string argsInitiaux = "";
+    atomic<bool> prete{ false };
+    thread threadFenetre;
+    FluxGUI flux;
+    streambuf* ancienCout = nullptr;
+};
+
+inline EtatGUI& getEtatGUI()
+{
+    static EtatGUI etat;
+    return etat;
+}
 
 inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    ConfigGUI* config = (ConfigGUI*)GetWindowLongPtr(hwnd, GWLP_USERDATA);
+    EtatGUI& etat = getEtatGUI();
 
     switch (uMsg)
     {
     case WM_CREATE:
     {
-        CREATESTRUCT* cs = (CREATESTRUCT*)lParam;
-        config = (ConfigGUI*)cs->lpCreateParams;
-        SetWindowLongPtr(hwnd, GWLP_USERDATA, (LONG_PTR)config);
-
-        CreateWindowA("STATIC", "Arguments (optionnel) :", WS_VISIBLE | WS_CHILD, 15, 15, 200, 20, hwnd, NULL, NULL, NULL);
-        config->hInput = CreateWindowA("EDIT", "", WS_VISIBLE | WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 15, 40, 440, 25, hwnd, NULL, NULL, NULL);
-        CreateWindowA("BUTTON", "Executer", WS_VISIBLE | WS_CHILD | BS_DEFPUSHBUTTON, 465, 40, 100, 25, hwnd, (HMENU)1, NULL, NULL);
+        CreateWindowA("STATIC", "Arguments (argv) :", WS_VISIBLE | WS_CHILD, 15, 15, 200, 20, hwnd, NULL, NULL, NULL);
+        etat.hInput = CreateWindowA("EDIT", etat.argsInitiaux.c_str(), WS_VISIBLE | WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 15, 40, 440, 25, hwnd, NULL, NULL, NULL);
+        CreateWindowA("BUTTON", "Relancer", WS_VISIBLE | WS_CHILD | BS_DEFPUSHBUTTON, 465, 40, 100, 25, hwnd, (HMENU)1, NULL, NULL);
 
         CreateWindowA("STATIC", "Sortie console (cout) :", WS_VISIBLE | WS_CHILD, 15, 80, 200, 20, hwnd, NULL, NULL, NULL);
-        config->hOutput = CreateWindowA("EDIT", "", WS_VISIBLE | WS_CHILD | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL, 15, 105, 550, 240, hwnd, NULL, NULL, NULL);
+        etat.hOutput = CreateWindowA("EDIT", "", WS_VISIBLE | WS_CHILD | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL, 15, 105, 550, 240, hwnd, NULL, NULL, NULL);
+
+        etat.flux.setHandle(etat.hOutput);
+        etat.prete = true;
         break;
     }
     case WM_COMMAND:
     {
-        if (LOWORD(wParam) == 1 && config != nullptr)
+        if (LOWORD(wParam) == 1)
         {
-            // Redirection temporaire de cout vers un flux texte
-            stringstream fluxSortie;
-            streambuf* ancienCout = cout.rdbuf(fluxSortie.rdbuf());
+            char buffer[1024];
+            GetWindowTextA(etat.hInput, buffer, 1024);
 
-            if (config->fonctionSansArgs != nullptr)
-            {
-                config->fonctionSansArgs();
-            }
-            else if (config->fonctionAvecArgs != nullptr)
-            {
-                char buffer[1024];
-                GetWindowTextA(config->hInput, buffer, 1024);
+            char cheminExe[MAX_PATH];
+            GetModuleFileNameA(NULL, cheminExe, MAX_PATH);
 
-                vector<string> args;
-                args.push_back(config->nomProjet);
-                stringstream ss(buffer);
-                string mot;
-                while (ss >> mot) args.push_back(mot);
-
-                vector<char*> argvSimule;
-                for (size_t i = 0; i < args.size(); i++)
-                    argvSimule.push_back((char*)args[i].c_str());
-
-                config->fonctionAvecArgs((int)argvSimule.size(), argvSimule.data());
-            }
-
-            // Restauration de cout et conversion des sauts de ligne pour Windows
-            cout.rdbuf(ancienCout);
-            string resultat = fluxSortie.str();
-            string resultatWin;
-            for (char c : resultat)
-            {
-                if (c == '\n') resultatWin += "\r\n";
-                else resultatWin += c;
-            }
-            SetWindowTextA(config->hOutput, resultatWin.c_str());
+            ShellExecuteA(NULL, "open", cheminExe, buffer, NULL, SW_SHOW);
+            ExitProcess(0);
         }
         break;
     }
@@ -132,45 +156,73 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
     return DefWindowProcA(hwnd, uMsg, wParam, lParam);
 }
 
-inline int creerFenetreGUI(const char* titreFenetre, ConfigGUI& config)
+inline void attendreFermetureGUI()
 {
-    FreeConsole();
-    HINSTANCE hInstance = GetModuleHandle(NULL);
-
-    WNDCLASSA wc = {};
-    wc.lpfnWndProc = WindowProc;
-    wc.hInstance = hInstance;
-    wc.lpszClassName = "ClasseInterfaceCPP";
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    RegisterClassA(&wc);
-
-    HWND hwnd = CreateWindowExA(0, "ClasseInterfaceCPP", titreFenetre, WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME,
-        CW_USEDEFAULT, CW_USEDEFAULT, 595, 400, NULL, NULL, hInstance, &config);
-
-    ShowWindow(hwnd, SW_SHOW);
-
-    MSG msg = {};
-    while (GetMessage(&msg, NULL, 0, 0))
+    EtatGUI& etat = getEtatGUI();
+    cout.flush();
+    if (etat.ancienCout != nullptr)
     {
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
+        cout.rdbuf(etat.ancienCout);
+        etat.ancienCout = nullptr;
     }
-    return 0;
+    if (etat.threadFenetre.joinable())
+    {
+        etat.threadFenetre.join();
+    }
 }
 
-// Surcharge 1 : pour les programmes sans arguments -> int monProgramme()
-inline int lancerInterface(const char* titreFenetre, FonctionMainSansArgs codeProjet)
+inline void GUI(const char* titreFenetre = "Application C++", int argc = 0, char* argv[] = nullptr)
 {
-    ConfigGUI config = { codeProjet, nullptr, NULL, NULL, titreFenetre };
-    return creerFenetreGUI(titreFenetre, config);
-}
+    static bool dejaLance = false;
+    if (dejaLance) return;
+    dejaLance = true;
 
-// Surcharge 2 : pour les programmes avec arguments -> int monProgramme(int argc, char* argv[])
-inline int lancerInterface(const char* titreFenetre, FonctionMainAvecArgs codeProjet)
-{
-    ConfigGUI config = { nullptr, codeProjet, NULL, NULL, titreFenetre };
-    return creerFenetreGUI(titreFenetre, config);
+    EtatGUI& etat = getEtatGUI();
+    etat.titre = titreFenetre;
+
+    if (argc > 1 && argv != nullptr)
+    {
+        for (int i = 1; i < argc; i++)
+        {
+            etat.argsInitiaux += argv[i];
+            if (i < argc - 1) etat.argsInitiaux += " ";
+        }
+    }
+
+    FreeConsole();
+
+    etat.threadFenetre = thread([]() {
+        EtatGUI& e = getEtatGUI();
+        HINSTANCE hInstance = GetModuleHandle(NULL);
+
+        WNDCLASSA wc = {};
+        wc.lpfnWndProc = WindowProc;
+        wc.hInstance = hInstance;
+        wc.lpszClassName = "ClasseInterfaceCPP";
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        RegisterClassA(&wc);
+
+        HWND hwnd = CreateWindowExA(0, "ClasseInterfaceCPP", e.titre.c_str(), WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME,
+            CW_USEDEFAULT, CW_USEDEFAULT, 595, 400, NULL, NULL, hInstance, NULL);
+
+        ShowWindow(hwnd, SW_SHOW);
+
+        MSG msg = {};
+        while (GetMessage(&msg, NULL, 0, 0))
+        {
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+    });
+
+    while (!etat.prete)
+    {
+        Sleep(5);
+    }
+
+    etat.ancienCout = cout.rdbuf(&etat.flux);
+    atexit(attendreFermetureGUI);
 }
 ```
 
@@ -214,18 +266,12 @@ Pour n'importe quel projet classique qui n'utilise pas d'arguments en ligne de c
 
 using namespace std;
 
-// Ton programme habituel (juste renomme en monProgramme)
-int monProgramme()
-{
-    cout << "Hello World !" << endl;
-    cout << "Bienvenue dans mon interface graphique C++." << endl;
-    return 0;
-}
-
-// Bloc identique a coller dans tous tes projets
 int main()
 {
-    return lancerInterface("Mon Premier Programme", monProgramme);
+    GUI("Mon Programme");
+
+    cout << "Hello World !" << endl;
+    return 0;
 }
 ```
 
@@ -242,24 +288,36 @@ Si ton projet attend des arguments en ligne de commande, garde exactement la mê
 
 ```cpp
 #define _CRT_SECURE_NO_WARNINGS
+#include "segmentation.h"
 #include <InterfaceGUI.h>
 #include <iostream>
 
 using namespace std;
 
-int monProgramme(int argc, char* argv[])
+int main(int argc, char* argv[])
 {
-    cout << "Nombre d'arguments recus : " << argc - 1 << endl;
+    GUI("Segmentation Ligne de Commande", argc, argv);
+
+    char ligneCommande[500];
+    int pos = 0;
+
     for (int i = 1; i < argc; i++)
     {
-        cout << "Argument [" << i << "] : " << argv[i] << endl;
+        for (int j = 0; argv[i][j] != '\0'; j++)
+        {
+            ligneCommande[pos++] = argv[i][j];
+        }
+        if (i < argc - 1) ligneCommande[pos++] = ' ';
     }
-    return 0;
-}
+    ligneCommande[pos] = '\0';
 
-int main()
-{
-    return lancerInterface("Programme avec Arguments", monProgramme);
+    char** ListToken = new char* [pos + 1] {};
+
+    int nbMots = segmenterChaine(ligneCommande, ListToken);
+    afficherTokens(ListToken, nbMots);
+
+    delete[] ListToken;
+    return 0;
 }
 ```
 
