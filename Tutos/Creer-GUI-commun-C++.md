@@ -46,6 +46,7 @@ Crée un dossier dédié à tes bibliothèques C++ personnelles dans ton espace 
 #include <windows.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
+#include <gdiplus.h>
 #include <iostream>
 #include <streambuf>
 #include <string>
@@ -56,30 +57,44 @@ Crée un dossier dédié à tes bibliothèques C++ personnelles dans ton espace 
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")
+#pragma comment(lib, "gdiplus.lib")
 
 using namespace std;
+using namespace Gdiplus;
 
 class FluxGUI : public streambuf
 {
 private:
     HWND hOutput;
+    streambuf* consoleOut;
+    bool echoConsole;
     string tampon;
 
     void viderTampon()
     {
-        if (tampon.empty() || hOutput == NULL) return;
+        if (tampon.empty()) return;
 
-        string texteWin;
-        for (char c : tampon)
+        if (echoConsole && consoleOut != nullptr)
         {
-            if (c == '\n') texteWin += "\r\n";
-            else texteWin += c;
+            consoleOut->sputn(tampon.c_str(), tampon.size());
+            consoleOut->pubsync();
         }
-        tampon.clear();
 
-        int len = GetWindowTextLengthA(hOutput);
-        SendMessageA(hOutput, EM_SETSEL, (WPARAM)len, (LPARAM)len);
-        SendMessageA(hOutput, EM_REPLACESEL, FALSE, (LPARAM)texteWin.c_str());
+        if (hOutput != NULL)
+        {
+            string texteWin;
+            for (char c : tampon)
+            {
+                if (c == '\n') texteWin += "\r\n";
+                else texteWin += c;
+            }
+
+            int len = GetWindowTextLengthA(hOutput);
+            SendMessageA(hOutput, EM_SETSEL, (WPARAM)len, (LPARAM)len);
+            SendMessageA(hOutput, EM_REPLACESEL, FALSE, (LPARAM)texteWin.c_str());
+        }
+
+        tampon.clear();
     }
 
 protected:
@@ -100,8 +115,13 @@ protected:
     }
 
 public:
-    FluxGUI(HWND sortie = NULL) : hOutput(sortie) {}
-    void setHandle(HWND sortie) { hOutput = sortie; }
+    FluxGUI(HWND sortie = NULL) : hOutput(sortie), consoleOut(nullptr), echoConsole(false) {}
+    void configurer(HWND sortie, streambuf* orig, bool echo)
+    {
+        hOutput = sortie;
+        consoleOut = orig;
+        echoConsole = echo;
+    }
 };
 
 struct EtatGUI
@@ -112,12 +132,25 @@ struct EtatGUI
     HWND hBtnRun = NULL;
     HWND hLabelOut = NULL;
     HWND hOutput = NULL;
-    HFONT fontUI = NULL;
     HFONT fontBold = NULL;
     HFONT fontCode = NULL;
     HBRUSH brushBg = NULL;
-    HBRUSH brushSurface = NULL;
+    HBRUSH brushInput = NULL;
+    HBRUSH brushInputHover = NULL;
+    HBRUSH brushReadOnly = NULL;
+    HICON iconBig = NULL;
+    HICON iconSmall = NULL;
     WNDPROC oldInputProc = nullptr;
+    WNDPROC oldBtnProc = nullptr;
+    WNDPROC oldOutputProc = nullptr;
+    bool inputHover = false;
+    bool inputFocus = false;
+    bool inputFocusVisible = false;
+    bool btnHover = false;
+    bool btnFocusVisible = false;
+    bool outputFocus = false;
+    bool clavierActif = false;
+    bool debugConsole = false;
     string titre = "";
     string argsInitiaux = "";
     atomic<bool> prete{ false };
@@ -132,9 +165,58 @@ inline EtatGUI& getEtatGUI()
     return etat;
 }
 
+inline HICON creerIconeCpp(int taille)
+{
+    Bitmap bmp(taille, taille, PixelFormat32bppARGB);
+    Graphics g(&bmp);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+
+    float cx = taille / 2.0f;
+    float cy = taille / 2.0f;
+    float r = taille * 0.46f;
+
+    PointF hex[6];
+    for (int i = 0; i < 6; i++)
+    {
+        double angle = (60.0 * i - 30.0) * 3.14159265358979323846 / 180.0;
+        hex[i] = PointF(cx + (float)(r * cos(angle)), cy + (float)(r * sin(angle)));
+    }
+
+    SolidBrush bleuPrincipal(Color(255, 0, 89, 156));
+    g.FillPolygon(&bleuPrincipal, hex, 6);
+
+    PointF bas[4] = { hex[1], hex[2], hex[3], PointF(cx, cy) };
+    SolidBrush bleuFonce(Color(255, 0, 68, 130));
+    g.FillPolygon(&bleuFonce, bas, 4);
+
+    PointF droite[3] = { hex[0], hex[1], PointF(cx, cy) };
+    SolidBrush bleuClair(Color(255, 101, 154, 210));
+    g.FillPolygon(&bleuClair, droite, 3);
+
+    FontFamily ff(L"Segoe UI");
+    Font font(&ff, taille * 0.27f, FontStyleBold, UnitPixel);
+    SolidBrush blanc(Color(255, 255, 255, 255));
+    StringFormat sf;
+    sf.SetAlignment(StringAlignmentCenter);
+    sf.SetLineAlignment(StringAlignmentCenter);
+
+    RectF rectTexte(0, taille * 0.03f, (REAL)taille, (REAL)taille);
+    g.DrawString(L"C++", -1, &font, rectTexte, &sf, &blanc);
+
+    HICON hIcon = NULL;
+    bmp.GetHICON(&hIcon);
+    return hIcon;
+}
+
 inline void lancerExecution()
 {
     EtatGUI& etat = getEtatGUI();
+    EnableWindow(etat.hBtnRun, FALSE);
+    EnableWindow(etat.hInput, FALSE);
+    InvalidateRect(etat.hBtnRun, NULL, TRUE);
+    InvalidateRect(etat.hwnd, NULL, TRUE);
+    UpdateWindow(etat.hwnd);
 
     RECT rc;
     if (GetWindowRect(etat.hwnd, &rc))
@@ -168,20 +250,122 @@ inline void lancerExecution()
         CloseHandle(pi.hThread);
         ExitProcess(0);
     }
+    else
+    {
+        EnableWindow(etat.hBtnRun, TRUE);
+        EnableWindow(etat.hInput, TRUE);
+    }
 }
 
 inline LRESULT CALLBACK InputSubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    if (uMsg == WM_KEYDOWN && wParam == VK_RETURN)
+    EtatGUI& etat = getEtatGUI();
+
+    switch (uMsg)
     {
-        lancerExecution();
-        return 0;
+    case WM_MOUSEMOVE:
+        if (!etat.inputHover)
+        {
+            etat.inputHover = true;
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            InvalidateRect(hwnd, NULL, TRUE);
+            InvalidateRect(etat.hwnd, NULL, FALSE);
+        }
+        break;
+    case WM_MOUSELEAVE:
+        etat.inputHover = false;
+        InvalidateRect(hwnd, NULL, TRUE);
+        InvalidateRect(etat.hwnd, NULL, FALSE);
+        break;
+    case WM_SETFOCUS:
+        etat.inputFocus = true;
+        etat.inputFocusVisible = etat.clavierActif;
+        InvalidateRect(etat.hwnd, NULL, FALSE);
+        break;
+    case WM_KILLFOCUS:
+        etat.inputFocus = false;
+        etat.inputFocusVisible = false;
+        InvalidateRect(etat.hwnd, NULL, FALSE);
+        break;
+    case WM_KEYDOWN:
+        etat.clavierActif = true;
+        if (wParam == VK_RETURN)
+        {
+            lancerExecution();
+            return 0;
+        }
+        break;
+    case WM_CHAR:
+        if (wParam == VK_RETURN) return 0;
+        break;
+    case WM_LBUTTONDOWN:
+        etat.clavierActif = false;
+        etat.inputFocusVisible = false;
+        break;
     }
-    if (uMsg == WM_CHAR && wParam == VK_RETURN)
+    return CallWindowProcA(etat.oldInputProc, hwnd, uMsg, wParam, lParam);
+}
+
+inline LRESULT CALLBACK BtnSubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    EtatGUI& etat = getEtatGUI();
+
+    switch (uMsg)
     {
-        return 0;
+    case WM_MOUSEMOVE:
+        if (!etat.btnHover)
+        {
+            etat.btnHover = true;
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        break;
+    case WM_MOUSELEAVE:
+        etat.btnHover = false;
+        InvalidateRect(hwnd, NULL, FALSE);
+        break;
+    case WM_SETFOCUS:
+        etat.btnFocusVisible = etat.clavierActif;
+        InvalidateRect(hwnd, NULL, FALSE);
+        break;
+    case WM_KILLFOCUS:
+        etat.btnFocusVisible = false;
+        InvalidateRect(hwnd, NULL, FALSE);
+        break;
+    case WM_KEYDOWN:
+        etat.clavierActif = true;
+        if (wParam == VK_RETURN || wParam == VK_SPACE)
+        {
+            lancerExecution();
+            return 0;
+        }
+        break;
+    case WM_LBUTTONDOWN:
+        etat.clavierActif = false;
+        etat.btnFocusVisible = false;
+        break;
     }
-    return CallWindowProcA(getEtatGUI().oldInputProc, hwnd, uMsg, wParam, lParam);
+    return CallWindowProcA(etat.oldBtnProc, hwnd, uMsg, wParam, lParam);
+}
+
+inline LRESULT CALLBACK OutputSubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    EtatGUI& etat = getEtatGUI();
+
+    switch (uMsg)
+    {
+    case WM_SETFOCUS:
+        etat.outputFocus = true;
+        InvalidateRect(etat.hwnd, NULL, FALSE);
+        break;
+    case WM_KILLFOCUS:
+        etat.outputFocus = false;
+        InvalidateRect(etat.hwnd, NULL, FALSE);
+        break;
+    }
+    return CallWindowProcA(etat.oldOutputProc, hwnd, uMsg, wParam, lParam);
 }
 
 inline void organiserLayout(HWND hwnd)
@@ -193,14 +377,14 @@ inline void organiserLayout(HWND hwnd)
     int h = rc.bottom - rc.top;
     int marge = 20;
     int btnRunW = 105;
-    int inputBoxH = 34;
+    int inputBoxH = 36;
 
-    if (etat.hLabelArgs) MoveWindow(etat.hLabelArgs, marge, 16, w - 2 * marge, 20, TRUE);
-    if (etat.hInput) MoveWindow(etat.hInput, marge + 10, 48, w - 2 * marge - btnRunW - 30, 20, TRUE);
-    if (etat.hBtnRun) MoveWindow(etat.hBtnRun, w - marge - btnRunW, 41, btnRunW, inputBoxH, TRUE);
+    if (etat.hLabelArgs) MoveWindow(etat.hLabelArgs, marge, 16, w - 2 * marge, 22, TRUE);
+    if (etat.hInput) MoveWindow(etat.hInput, marge + 12, 48, w - 2 * marge - btnRunW - 34, 20, TRUE);
+    if (etat.hBtnRun) MoveWindow(etat.hBtnRun, w - marge - btnRunW, 40, btnRunW, inputBoxH, TRUE);
 
-    if (etat.hLabelOut) MoveWindow(etat.hLabelOut, marge, 92, w - 2 * marge, 20, TRUE);
-    if (etat.hOutput) MoveWindow(etat.hOutput, marge + 10, 126, w - 2 * marge - 14, h - 126 - marge - 8, TRUE);
+    if (etat.hLabelOut) MoveWindow(etat.hLabelOut, marge, 94, w - 2 * marge, 22, TRUE);
+    if (etat.hOutput) MoveWindow(etat.hOutput, marge + 12, 128, w - 2 * marge - 16, h - 128 - marge - 8, TRUE);
 }
 
 inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -215,23 +399,31 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         BOOL dark = TRUE;
         DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
 
-        etat.brushBg = CreateSolidBrush(RGB(24, 24, 27));
-        etat.brushSurface = CreateSolidBrush(RGB(39, 39, 42));
+        etat.iconBig = creerIconeCpp(32);
+        etat.iconSmall = creerIconeCpp(16);
+        SendMessageA(hwnd, WM_SETICON, ICON_BIG, (LPARAM)etat.iconBig);
+        SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)etat.iconSmall);
 
-        etat.fontBold = CreateFontA(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        etat.brushBg = CreateSolidBrush(RGB(24, 24, 27));
+        etat.brushInput = CreateSolidBrush(RGB(39, 39, 42));
+        etat.brushInputHover = CreateSolidBrush(RGB(46, 46, 51));
+        etat.brushReadOnly = CreateSolidBrush(RGB(30, 30, 34));
+
+        const char* nomPolice = "Open Sans";
+        etat.fontBold = CreateFontA(16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, nomPolice);
         etat.fontCode = CreateFontA(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH, "Consolas");
 
         etat.hLabelArgs = CreateWindowA("STATIC", "Arguments de lancement", WS_VISIBLE | WS_CHILD, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
         etat.hInput = CreateWindowA("EDIT", etat.argsInitiaux.c_str(),
-            WS_VISIBLE | WS_CHILD | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
+            WS_VISIBLE | WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
         etat.hBtnRun = CreateWindowA("BUTTON", "Lancer",
-            WS_VISIBLE | WS_CHILD | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)1, NULL, NULL);
+            WS_VISIBLE | WS_CHILD | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, hwnd, (HMENU)1, NULL, NULL);
 
         etat.hLabelOut = CreateWindowA("STATIC", "Sortie du programme", WS_VISIBLE | WS_CHILD, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
         etat.hOutput = CreateWindowA("EDIT", "",
-            WS_VISIBLE | WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
+            WS_VISIBLE | WS_CHILD | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL, 0, 0, 0, 0, hwnd, NULL, NULL, NULL);
 
         SetWindowTheme(etat.hOutput, L"DarkMode_Explorer", NULL);
 
@@ -242,9 +434,11 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         SendMessageA(etat.hOutput, WM_SETFONT, (WPARAM)etat.fontCode, TRUE);
 
         etat.oldInputProc = (WNDPROC)SetWindowLongPtrA(etat.hInput, GWLP_WNDPROC, (LONG_PTR)InputSubclassProc);
+        etat.oldBtnProc = (WNDPROC)SetWindowLongPtrA(etat.hBtnRun, GWLP_WNDPROC, (LONG_PTR)BtnSubclassProc);
+        etat.oldOutputProc = (WNDPROC)SetWindowLongPtrA(etat.hOutput, GWLP_WNDPROC, (LONG_PTR)OutputSubclassProc);
 
         organiserLayout(hwnd);
-        etat.flux.setHandle(etat.hOutput);
+        etat.flux.configurer(etat.hOutput, etat.ancienCout, etat.debugConsole);
         etat.prete = true;
         break;
     }
@@ -260,14 +454,41 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         int marge = 20;
         int btnRunW = 105;
 
-        HPEN penBorder = CreatePen(PS_SOLID, 1, RGB(63, 63, 70));
-        SelectObject(hdc, penBorder);
-        SelectObject(hdc, etat.brushSurface);
+        int inLeft = marge;
+        int inTop = 40;
+        int inRight = w - marge - btnRunW - 10;
+        int inBottom = 76;
 
-        RoundRect(hdc, marge, 41, w - marge - btnRunW - 10, 75, 8, 8);
-        RoundRect(hdc, marge, 118, w - marge, h - marge, 8, 8);
+        if (etat.inputFocusVisible)
+        {
+            HPEN penRing = CreatePen(PS_SOLID, 2, RGB(96, 165, 250));
+            SelectObject(hdc, penRing);
+            SelectObject(hdc, etat.brushBg);
+            RoundRect(hdc, inLeft - 3, inTop - 3, inRight + 3, inBottom + 3, 10, 10);
+            DeleteObject(penRing);
+        }
 
-        DeleteObject(penBorder);
+        bool inputEnabled = IsWindowEnabled(etat.hInput);
+        COLORREF inBorderColor = !inputEnabled ? RGB(45, 45, 50)
+            : (etat.inputFocus ? RGB(59, 130, 246)
+            : (etat.inputHover ? RGB(82, 82, 91) : RGB(63, 63, 70)));
+        int inBorderWidth = etat.inputFocus ? 2 : 1;
+        HBRUSH inFill = !inputEnabled ? etat.brushReadOnly
+            : (etat.inputHover && !etat.inputFocus ? etat.brushInputHover : etat.brushInput);
+
+        HPEN penIn = CreatePen(PS_SOLID, inBorderWidth, inBorderColor);
+        SelectObject(hdc, penIn);
+        SelectObject(hdc, inFill);
+        RoundRect(hdc, inLeft, inTop, inRight, inBottom, 8, 8);
+        DeleteObject(penIn);
+
+        COLORREF outBorderColor = etat.outputFocus ? RGB(82, 82, 91) : RGB(46, 46, 52);
+        HPEN penOut = CreatePen(PS_SOLID, 1, outBorderColor);
+        SelectObject(hdc, penOut);
+        SelectObject(hdc, etat.brushReadOnly);
+        RoundRect(hdc, marge, 120, w - marge, h - marge, 8, 8);
+        DeleteObject(penOut);
+
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -282,6 +503,12 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         mmi->ptMinTrackSize.y = 320;
         break;
     }
+    case WM_KEYDOWN:
+        etat.clavierActif = true;
+        break;
+    case WM_LBUTTONDOWN:
+        etat.clavierActif = false;
+        break;
     case WM_CTLCOLORBTN:
         return (INT_PTR)etat.brushBg;
     case WM_CTLCOLORSTATIC:
@@ -290,9 +517,9 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         HWND ctrl = (HWND)lParam;
         if (ctrl == etat.hOutput)
         {
-            SetTextColor(hdc, RGB(244, 244, 245));
-            SetBkColor(hdc, RGB(39, 39, 42));
-            return (INT_PTR)etat.brushSurface;
+            SetTextColor(hdc, RGB(228, 228, 231));
+            SetBkColor(hdc, RGB(30, 30, 34));
+            return (INT_PTR)etat.brushReadOnly;
         }
         SetTextColor(hdc, RGB(161, 161, 170));
         SetBkColor(hdc, RGB(24, 24, 27));
@@ -301,29 +528,58 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
     case WM_CTLCOLOREDIT:
     {
         HDC hdc = (HDC)wParam;
+        bool inputEnabled = IsWindowEnabled(etat.hInput);
+        if (!inputEnabled)
+        {
+            SetTextColor(hdc, RGB(113, 113, 122));
+            SetBkColor(hdc, RGB(30, 30, 34));
+            return (INT_PTR)etat.brushReadOnly;
+        }
+        if (etat.inputHover && !etat.inputFocus)
+        {
+            SetTextColor(hdc, RGB(244, 244, 245));
+            SetBkColor(hdc, RGB(46, 46, 51));
+            return (INT_PTR)etat.brushInputHover;
+        }
         SetTextColor(hdc, RGB(244, 244, 245));
         SetBkColor(hdc, RGB(39, 39, 42));
-        return (INT_PTR)etat.brushSurface;
+        return (INT_PTR)etat.brushInput;
     }
     case WM_DRAWITEM:
     {
         DRAWITEMSTRUCT* dis = (DRAWITEMSTRUCT*)lParam;
+        bool isDisabled = (dis->itemState & ODS_DISABLED);
         bool isPressed = (dis->itemState & ODS_SELECTED);
 
         FillRect(dis->hDC, &dis->rcItem, etat.brushBg);
 
-        COLORREF bgColor = isPressed ? RGB(29, 78, 216) : RGB(37, 99, 235);
+        RECT btnRc = dis->rcItem;
+        if (etat.btnFocusVisible && !isDisabled)
+        {
+            HPEN penRing = CreatePen(PS_SOLID, 2, RGB(147, 197, 253));
+            SelectObject(dis->hDC, penRing);
+            SelectObject(dis->hDC, etat.brushBg);
+            RoundRect(dis->hDC, btnRc.left, btnRc.top, btnRc.right, btnRc.bottom, 10, 10);
+            DeleteObject(penRing);
+            InflateRect(&btnRc, -3, -3);
+        }
+
+        COLORREF bgColor = isDisabled ? RGB(39, 39, 42)
+            : (isPressed ? RGB(29, 78, 216)
+            : (etat.btnHover ? RGB(59, 130, 246) : RGB(37, 99, 235)));
+        COLORREF txtColor = isDisabled ? RGB(113, 113, 122) : RGB(255, 255, 255);
+
         HBRUSH brush = CreateSolidBrush(bgColor);
         HPEN pen = CreatePen(PS_SOLID, 1, bgColor);
         SelectObject(dis->hDC, brush);
         SelectObject(dis->hDC, pen);
-        RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 8, 8);
+        RoundRect(dis->hDC, btnRc.left, btnRc.top, btnRc.right, btnRc.bottom, 8, 8);
 
         char texteBtn[64];
         GetWindowTextA(dis->hwndItem, texteBtn, 64);
         SetBkMode(dis->hDC, TRANSPARENT);
-        SetTextColor(dis->hDC, RGB(255, 255, 255));
-        DrawTextA(dis->hDC, texteBtn, -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SetTextColor(dis->hDC, txtColor);
+        DrawTextA(dis->hDC, texteBtn, -1, &btnRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
         DeleteObject(brush);
         DeleteObject(pen);
@@ -334,9 +590,13 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
         break;
     case WM_DESTROY:
         DeleteObject(etat.brushBg);
-        DeleteObject(etat.brushSurface);
+        DeleteObject(etat.brushInput);
+        DeleteObject(etat.brushInputHover);
+        DeleteObject(etat.brushReadOnly);
         DeleteObject(etat.fontBold);
         DeleteObject(etat.fontCode);
+        if (etat.iconBig) DestroyIcon(etat.iconBig);
+        if (etat.iconSmall) DestroyIcon(etat.iconSmall);
         PostQuitMessage(0);
         return 0;
     }
@@ -369,7 +629,24 @@ inline string detecterNomProjet()
     return (point != string::npos) ? fichier.substr(0, point) : fichier;
 }
 
-inline void GUI(const char* titreFenetre = nullptr)
+inline string extraireArgumentsBruts()
+{
+    const char* cmd = GetCommandLineA();
+    if (cmd == nullptr) return "";
+
+    bool dansGuillemets = false;
+    while (*cmd != '\0')
+    {
+        if (*cmd == '"') dansGuillemets = !dansGuillemets;
+        else if (!dansGuillemets && (*cmd == ' ' || *cmd == '\t')) break;
+        cmd++;
+    }
+
+    if (*cmd == ' ' || *cmd == '\t') cmd++;
+    return string(cmd);
+}
+
+inline void GUI(const char* titreFenetre, bool afficherConsole)
 {
     static bool dejaLance = false;
     if (dejaLance) return;
@@ -377,19 +654,21 @@ inline void GUI(const char* titreFenetre = nullptr)
 
     EtatGUI& etat = getEtatGUI();
     etat.titre = (titreFenetre != nullptr && titreFenetre[0] != '\0') ? titreFenetre : detecterNomProjet();
+    etat.debugConsole = afficherConsole;
+    etat.argsInitiaux = extraireArgumentsBruts();
 
-    if (__argc > 1 && __argv != nullptr)
+    if (!afficherConsole)
     {
-        for (int i = 1; i < __argc; i++)
-        {
-            etat.argsInitiaux += __argv[i];
-            if (i < __argc - 1) etat.argsInitiaux += " ";
-        }
+        FreeConsole();
     }
 
-    FreeConsole();
+    etat.ancienCout = cout.rdbuf();
 
     etat.threadFenetre = thread([]() {
+        GdiplusStartupInput gdiplusStartupInput;
+        ULONG_PTR gdiplusToken;
+        GdiplusStartup(&gdiplusToken, &gdiplusStartupInput, NULL);
+
         EtatGUI& e = getEtatGUI();
         HINSTANCE hInstance = GetModuleHandle(NULL);
 
@@ -421,6 +700,8 @@ inline void GUI(const char* titreFenetre = nullptr)
             TranslateMessage(&msg);
             DispatchMessage(&msg);
         }
+
+        GdiplusShutdown(gdiplusToken);
     });
 
     while (!etat.prete)
@@ -428,8 +709,13 @@ inline void GUI(const char* titreFenetre = nullptr)
         Sleep(5);
     }
 
-    etat.ancienCout = cout.rdbuf(&etat.flux);
+    cout.rdbuf(&etat.flux);
     atexit(attendreFermetureGUI);
+}
+
+inline void GUI(bool afficherConsole = false)
+{
+    GUI(nullptr, afficherConsole);
 }
 ```
 
