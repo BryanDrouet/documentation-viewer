@@ -6,7 +6,8 @@ document.addEventListener("DOMContentLoaded", () => {
         "Cours/APIs.md",
         "Cours/Workflow.md",
         "Cours/Connexion-Domaine-CIEL.md",
-        "Cours/Pentest-Active-Directory.md", 
+        "Tutos/Pentest-Active-Directory.md",
+        "Tutos/Creer-GUI-commun-C++.md",
         "ClubRadio-Mauléon/Une-Famille-en-Or_Le-Brief.md",
         "ClubRadio-Mauléon/Une-Famille-en-Or_Les-réponses.tsv"
     ];
