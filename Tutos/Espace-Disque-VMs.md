@@ -10,11 +10,10 @@
 ## Table des matières
 
 1. [Prérequis et diagnostic](#1-prérequis-et-diagnostic)
-2. [Étape 1 — Vérifier la taille du disque dans VirtualBox (si pas encore fait)](#2-étape-1--vérifier-la-taille-du-disque-dans-virtualbox-si-pas-encore-fait)
-3. [Étape 2 — Supprimer la partition de récupération bloquante (`diskpart`)](#3-étape-2--supprimer-la-partition-de-récupération-bloquante-diskpart)
-4. [Étape 3 — Étendre la partition `C:` sur les 40 Go libres (PowerShell)](#4-étape-3--étendre-la-partition-c-sur-les-40-go-libres-powershell)
-5. [Étape 4 — (Optionnel) Recréer la partition de récupération](#5-étape-4--optionnel-recréer-la-partition-de-récupération)
-6. [Dépannage rapide](#6-dépannage-rapide)
+2. [Étape 1 — Agrandir le disque dans VirtualBox (si pas encore fait)](#2-étape-1--agrandir-le-disque-dans-virtualbox-si-pas-encore-fait)
+3. [Étape 2 — Supprimer la partition de récupération et étendre `C:` (PowerShell)](#3-étape-2--supprimer-la-partition-de-récupération-et-étendre-c-powershell)
+4. [Étape 3 — (Optionnel) Recréer la partition de récupération](#4-étape-3--optionnel-recréer-la-partition-de-récupération)
+5. [Dépannage rapide](#5-dépannage-rapide)
 
 ---
 
@@ -29,11 +28,11 @@
   4. **40,00 Go — Non alloué**
 
 > ⚠️ **Pourquoi « Étendre le volume... » est-il grisé ?**
-> Windows ne peut étendre `(C:)` que si l'espace **Non alloué** se trouve **immédiatement à sa droite**. Ici, la **partition de récupération de 617 Mo** bloque l'extension : il faut donc la supprimer temporairement avant d'agrandir `(C:)`.
+> Windows ne peut étendre `(C:)` que si l'espace **Non alloué** se trouve **immédiatement à sa droite**. Ici, la **partition de récupération de 617 Mo** bloque l'extension : il faut donc la supprimer avant d'agrandir `(C:)`.
 
 ---
 
-## 2. Étape 1 — Vérifier la taille du disque dans VirtualBox (si pas encore fait)
+## 2. Étape 1 — Agrandir le disque dans VirtualBox (si pas encore fait)
 
 *(Ignore cette étape si le **Disque 0** affiche déjà **`79,98 Go`** avec **`40,00 Go Non alloué`** dans Gestion des disques.)*
 
@@ -45,71 +44,58 @@
 
 ---
 
-## 3. Étape 2 — Supprimer la partition de récupération bloquante (`diskpart`)
+## 3. Étape 2 — Supprimer la partition de récupération et étendre `C:` (PowerShell)
 
 1. Fais un clic droit sur le bouton **Démarrer** (`Win + X`) et ouvre **Terminal (administrateur)**.
-2. Désactive l'environnement de récupération Windows puis entre dans `diskpart` pour afficher les partitions du **Disque 0** :
-   ```cmd
-   reagentc /disable
-   diskpart
-   select disk 0
-   list partition
-   ```
-3. Repère dans le tableau la partition de type **`Récupération`** d'une taille de **`617 M`** (située juste après la partition principale `39 G` — généralement la **Partition 4**).
-4. **Toujours dans l'invite `DISKPART>`**, exécute ces trois commandes pour la supprimer et **quitter `diskpart`** *(remplace `4` par son numéro exact si différent)* :
-   ```text
-   select partition 4
-   delete partition override
-   exit
-   ```
-   - **Vérification :** DiskPart affiche *« DiskPart a correctement supprimé la partition sélectionnée »*, puis l'invite redevient `PS C:\Users\...>` après `exit`.
-
-> ⚠️ **Attention :** Ne colle **pas** les commandes de l'Étape 3 tant que l'invite affiche `DISKPART>`. Assure-toi d'avoir bien tapé `exit` pour revenir sous PowerShell (`PS C:\...>`).
-
----
-
-## 4. Étape 3 — Étendre la partition `C:` sur les 40 Go libres (PowerShell)
-
-Une fois revenu sur l'invite PowerShell (`PS C:\Users\...>`), copie-colle ce bloc pour absorber les **40,00 Go** dans `(C:)` :
+2. Copie-colle l'intégralité du bloc suivant et appuie sur **Entrée** :
 
 ```powershell
+# 1. Désactiver WinRE et supprimer la partition de récupération bloquante sur le Disque 0
+reagentc /disable
+Get-Partition -DiskNumber 0 | Where-Object Type -eq "Recovery" | Remove-Partition -Confirm:$false
+
+# 2. Étendre la partition C: sur tout l'espace désormais disponible
 Update-HostStorageCache
 $tailleMax = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
 Resize-Partition -DriveLetter C -Size $tailleMax
+
+# 3. Vérifier le résultat
 Get-Volume -DriveLetter C
 ```
 
-- **Vérification :** `Get-Volume -DriveLetter C` (ainsi que **Ce PC** et **Gestion des disques**) affiche désormais une colonne **`Size`** d'environ **79,88 GB** avec plus de **40 GB** disponibles dans **`SizeRemaining`**.
-
-*(Note : si tu préfères utiliser l'interface graphique après l'Étape 2, actualise **Gestion des disques** avec `F5` : l'option **Étendre le volume...** sur `(C:)` est désormais dégrisée.)*
+3. **Vérification :** Le tableau affiché par `Get-Volume -DriveLetter C` (ainsi que **Ce PC** et **Gestion des disques**) indique désormais une colonne **`Size`** d'environ **79,88 GB** avec plus de **40 GB** libres dans **`SizeRemaining`**.
 
 ---
 
-## 5. Étape 4 — (Optionnel) Recréer la partition de récupération
+## 4. Étape 3 — (Optionnel) Recréer la partition de récupération
 
-Si tu souhaites conserver une partition de récupération dédiée en fin de disque plutôt que de laisser WinRE sur `C:`, remplace le bloc PowerShell de l'Étape 3 par celui-ci (pour réserver **800 Mo**), puis recrée la partition :
+Si tu souhaites conserver une partition de récupération dédiée en fin de disque plutôt que de laisser WinRE sur `C:`, utilise ce bloc à la place de celui de l'Étape 2 (il réserve **800 Mo** à la fin du disque) :
 
 ```powershell
-# 1. Étendre C: en laissant 800 Mo libres à la fin
+# 1. Supprimer l'ancienne partition de récupération
+reagentc /disable
+Get-Partition -DiskNumber 0 | Where-Object Type -eq "Recovery" | Remove-Partition -Confirm:$false
+
+# 2. Étendre C: en laissant 800 Mo libres à la fin
 Update-HostStorageCache
 $tailleMax = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
 Resize-Partition -DriveLetter C -Size ($tailleMax - 800MB)
 
-# 2. Recréer la partition de récupération GPT et réactiver WinRE
+# 3. Recréer la partition de récupération GPT et réactiver WinRE
 $rec = New-Partition -DiskNumber 0 -UseMaximumSize -GptType "{de94bba4-06d1-4d40-a16a-bfd50179d6ac}"
 Format-Volume -Partition $rec -FileSystem NTFS -NewFileSystemLabel "Recovery" -Confirm:$false
 reagentc /enable
+Get-Volume -DriveLetter C
 ```
 
 ---
 
-## 6. Dépannage rapide
+## 5. Dépannage rapide
 
 | Problème | Cause probable | Solution |
 |---|---|---|
-| DiskPart affiche la liste de ses commandes (`ACTIVE`, `ADD`, `ASSIGN`...) en boucle | Tu as collé des commandes PowerShell (`Update-HostStorageCache`, `Resize-Partition`...) alors que l'invite était encore sur `DISKPART>`. | Tape `exit` pour quitter DiskPart et revenir sur `PS C:\...>`, puis relance le bloc PowerShell de l'**Étape 3**. |
-| **Étendre le volume...** reste grisé sur `(C:)` | La partition de récupération de **617 Mo** est toujours présente à droite de `(C:)`. | Exécute l'**Étape 2** avec `delete partition override` dans `diskpart`. |
-| Erreur `list : Le terme « list » n'est pas reconnu` | Tu as saisi `list partition` dans PowerShell sans avoir lancé `diskpart`. | Tape d'abord `diskpart`, puis `select disk 0` et `list partition`. |
+| Erreur `Resize-Partition : Size Not Supported` | La partition de récupération de **617 Mo** est toujours présente à droite de `(C:)`. | Vérifie que la commande `Remove-Partition` s'est bien exécutée en tant qu'administrateur sur le **Disque 0**. |
+| **Étendre le volume...** reste grisé dans Gestion des disques | La fenêtre **Gestion des disques** n'a pas été actualisée après la suppression de la partition. | Appuie sur `F5` dans **Gestion des disques** ou vérifie directement dans **Ce PC** (`Win + E`). |
 | Le curseur **Taille** est grisé dans VirtualBox | La VM n'est pas **Éteinte** ou possède un instantané (*Snapshot*). | Éteins complètement la VM et supprime ses instantanés dans VirtualBox. |
 | Accès refusé dans le terminal | Tu es connecté avec un compte élève du domaine sans droits admin. | Déconnecte-toi et ouvre une session sur ton **compte administrateur local**. |
 
