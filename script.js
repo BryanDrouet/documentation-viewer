@@ -13,7 +13,7 @@ document.addEventListener("DOMContentLoaded", () => {
         "ClubRadio-Mauléon/Une-Famille-en-Or_Le-Brief.md"
     ];
     const SUPPORTED_EXTENSIONS = new Set(["md", "txt", "csv", "tsv"]);
-    const CANDIDATE_DIRS = ["./", "Cours/", "ClubRadio-Mauléon/"];
+    const CANDIDATE_DIRS = ["./", "Cours/", "Tutos/", "ClubRadio-Mauléon/"];
 
     const appShell = document.getElementById("app-shell");
     const sidebar = document.getElementById("sidebar");
@@ -62,12 +62,95 @@ document.addEventListener("DOMContentLoaded", () => {
     let isResizingSidebar = false;
     let scrollSaveTimeout;
 
-    marked.setOptions({
-        gfm: true,
-        breaks: false,
-        headerIds: true,
-        mangle: false
-    });
+    // Garde-fou : si le CDN de marked est injoignable, l'application doit
+    // continuer à fonctionner (affichage en texte brut) au lieu de planter.
+    if (window.marked) {
+        marked.setOptions({
+            gfm: true,
+            breaks: false
+        });
+    }
+
+    // Cache mémoire des documents déjà téléchargés. Avant, chaque fichier
+    // était récupéré jusqu'à 3 fois en cache:"no-store" au démarrage
+    // (sonde, vérification, crawl des liens) puis encore à l'ouverture.
+    // Désormais : un seul téléchargement par document et par session, et
+    // le cache HTTP du navigateur est respecté (GitHub Pages sert avec
+    // un cache court, les mises à jour restent visibles rapidement).
+    const documentCache = new Map();
+
+    function fetchDocumentText(path) {
+        const safePath = sanitizePath(path);
+        if (!documentCache.has(safePath)) {
+            const promise = (async () => {
+                const response = await fetch(encodePath(safePath));
+                if (!response.ok) {
+                    const error = new Error("Fichier introuvable");
+                    error.status = response.status;
+                    throw error;
+                }
+                return response.text();
+            })();
+            // Ne pas garder un échec en cache : un nouvel essai doit
+            // pouvoir retenter le téléchargement (retour du réseau...).
+            promise.catch(() => documentCache.delete(safePath));
+            documentCache.set(safePath, promise);
+        }
+        return documentCache.get(safePath);
+    }
+
+    // Icônes Lucide (licence ISC) embarquées localement : seules les 22
+    // icônes réellement utilisées sont incluses (~3,4 Ko), au lieu de la
+    // librairie complète chargée depuis un CDN (528 Ko, ~125 Ko gzip).
+    // Tracés repris de lucide@1.94.0, rendu identique à createIcons().
+    const ICONS = {
+        "accessibility": '<path d="M13.76 17.5a5 5 0 0 0-6.88-6"/><path d="M18 19v-5.78a1 1 0 0 0-1.196-.98L13 13"/><path d="M4.24 14.5a5 5 0 0 0 6.88 6"/><path d="m5 8 2.527-2.527a1 1 0 0 1 1.091-.215l4.802 2a.5.5 0 0 1 .215.753L11.14 11.5"/><circle cx="16" cy="4" r="1" fill="currentColor"/>',
+        "check": '<path d="M20 6 9 17l-5-5"/>',
+        "copy": '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+        "download": '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
+        "eye": '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+        "folder": '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+        "loader-circle": '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+        "menu": '<path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/>',
+        "palette": '<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>',
+        "panel-left-close": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/>',
+        "panel-left-open": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/>',
+        "rotate-ccw": '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+        "sun-moon": '<path d="M12 2v2"/><path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715"/><path d="M16 12a4 4 0 0 0-4-4"/><path d="m19 5-1.256 1.256"/><path d="M20 12h2"/>',
+        "type": '<path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/>',
+        "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+        "chevron-down": '<path d="m6 9 6 6 6-6"/>',
+        "chevron-right": '<path d="m9 18 6-6-6-6"/>',
+        "file": '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>',
+        "file-search": '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><circle cx="11.5" cy="14.5" r="2.5"/><path d="M13.3 16.3 15 18"/>',
+        "file-text": '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+        "file-x-2": '<path d="M11 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v5"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="m15 17 5 5"/><path d="m20 17-5 5"/>',
+        "table-properties": '<path d="M15 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M21 9H3"/><path d="M21 15H3"/>',
+    };
+
+    function refreshIcons(container) {
+        const root = container || document;
+        root.querySelectorAll("i[data-lucide]").forEach((placeholder) => {
+            const name = placeholder.getAttribute("data-lucide");
+            const inner = ICONS[name];
+            if (!inner) {
+                return;
+            }
+            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+            svg.setAttribute("viewBox", "0 0 24 24");
+            svg.setAttribute("fill", "none");
+            svg.setAttribute("stroke", "currentColor");
+            svg.setAttribute("stroke-width", "2");
+            svg.setAttribute("stroke-linecap", "round");
+            svg.setAttribute("stroke-linejoin", "round");
+            const extraClasses = placeholder.getAttribute("class");
+            svg.setAttribute("class", `lucide lucide-${name}${extraClasses ? ` ${extraClasses}` : ""}`);
+            svg.setAttribute("data-lucide", name);
+            svg.innerHTML = inner;
+            placeholder.replaceWith(svg);
+        });
+    }
 
     function sanitizePath(path) {
         return path
@@ -247,13 +330,11 @@ document.addEventListener("DOMContentLoaded", () => {
         renderArea.innerHTML = `
             <div class="${type}">
                 <i data-lucide="${icon}"></i>
-                <h3>${title}</h3>
-                <p>${message}</p>
+                <h3>${escapeHtml(title)}</h3>
+                <p>${escapeHtml(message)}</p>
             </div>
         `;
-        if (window.lucide) {
-            lucide.createIcons();
-        }
+        refreshIcons(renderArea);
     }
 
     function renderLoading(message) {
@@ -263,9 +344,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <p>${message}</p>
             </div>
         `;
-        if (window.lucide) {
-            lucide.createIcons();
-        }
+        refreshIcons(renderArea);
     }
 
     function applyTheme(theme) {
@@ -308,9 +387,7 @@ document.addEventListener("DOMContentLoaded", () => {
         themeCycle.innerHTML = `<i data-lucide=\"sun-moon\"></i>${labelTheme(currentThemeMode)}`;
         themeCycle.setAttribute("aria-label", labelTheme(currentThemeMode));
         themeCycle.setAttribute("aria-pressed", currentThemeMode === "dark" ? "true" : "false");
-        if (window.lucide) {
-            lucide.createIcons();
-        }
+        refreshIcons(themeCycle);
     }
 
     function getStoredConsent() {
@@ -475,9 +552,7 @@ document.addEventListener("DOMContentLoaded", () => {
         sidebarToggle.innerHTML = isDesktopSidebarCollapsed
             ? "<i data-lucide=\"panel-left-open\"></i>"
             : "<i data-lucide=\"panel-left-close\"></i>";
-        if (window.lucide) {
-            lucide.createIcons();
-        }
+        refreshIcons(sidebarToggle);
     }
 
     function applyDesktopSidebarState() {
@@ -507,14 +582,14 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    function setSidebarWidth(widthPx) {
+    function setSidebarWidth(widthPx, persist = true) {
         // Appliquer le ratio 70/30 : le sidebar doit être entre 30% et 70% de la largeur du container
         const containerWidth = appShell.offsetWidth;
         const minWidth = Math.round(containerWidth * 0.30); // 30% minimum
         const maxWidth = Math.round(containerWidth * 0.70); // 70% maximum
         const clamped = Math.max(minWidth, Math.min(maxWidth, Math.round(widthPx)));
         appShell.style.setProperty("--sidebar-width", `${clamped}px`);
-        if (hasConsent) {
+        if (persist && hasConsent) {
             localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped));
         }
     }
@@ -599,9 +674,7 @@ document.addEventListener("DOMContentLoaded", () => {
         legalContent.innerHTML = selected.html;
         legalModal.hidden = false;
         closeLegal.focus();
-        if (window.lucide) {
-            lucide.createIcons();
-        }
+        refreshIcons(legalModal);
     }
 
     function closeLegalModal() {
@@ -611,7 +684,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function tryParseDirectoryListing(dir) {
         try {
-            const response = await fetch(dir, { cache: "no-store" });
+            const response = await fetch(dir);
             if (!response.ok) {
                 console.debug(`Directory listing for "${dir}" returned ${response.status} - falling back to probeDocumentFile`);
                 return { files: [], dirs: [] };
@@ -660,17 +733,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function probeDocumentFile(path) {
         try {
-            const response = await fetch(encodePath(path), { cache: "no-store" });
-            if (!response.ok) {
-                return false;
-            }
-            const contentType = response.headers.get("content-type") || "";
-            if (!(contentType.includes("text") || contentType.includes("markdown") || contentType.includes("octet-stream") || contentType === "")) {
-                return false;
-            }
-
-            // Lire le contenu pour vérifier les marqueurs d'ignore selon le type de fichier.
-            const text = await response.text();
+            // Via le cache mémoire : le contenu sondé ici sera réutilisé
+            // par le crawl des liens et par l'ouverture du document.
+            const text = await fetchDocumentText(path);
             if (shouldIgnoreDocumentContent(getFileExtension(path), text)) {
                 return false;
             }
@@ -682,6 +747,32 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function discoverMarkdownFiles() {
+        // Voie rapide : le manifeste documents.json liste les documents
+        // publiés. Un seul petit fichier à récupérer, et chaque document
+        // n'est téléchargé qu'à son ouverture. Sur GitHub Pages il n'y a
+        // pas de listing de dossier : sans manifeste, le site sondait et
+        // téléchargeait tous les documents au démarrage. Pour publier un
+        // nouveau document, l'ajouter à documents.json (avant, il fallait
+        // l'ajouter à FALLBACK_FILES dans ce fichier, même contrainte).
+        // Si le manifeste est absent ou invalide, on retombe sur la
+        // découverte historique ci-dessous.
+        try {
+            const manifestResponse = await fetch("documents.json");
+            if (manifestResponse.ok) {
+                const manifest = await manifestResponse.json();
+                if (Array.isArray(manifest)) {
+                    const listed = manifest
+                        .filter((path) => typeof path === "string" && isSupportedFile(path))
+                        .map(sanitizePath);
+                    if (listed.length) {
+                        return listed.sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
+                    }
+                }
+            }
+        } catch {
+            // Manifeste injoignable : découverte classique ci-dessous.
+        }
+
         const queue = [...CANDIDATE_DIRS.map((d) => (d.endsWith("/") ? d : `${d}/`))];
         const visitedDirs = new Set();
         const foundFiles = new Set();
@@ -752,10 +843,6 @@ document.addEventListener("DOMContentLoaded", () => {
             crawled.add(currentFile);
 
             try {
-                const response = await fetch(encodePath(currentFile), { cache: "no-store" });
-                if (!response.ok) {
-                    continue;
-                }
                 if (!foundFiles.has(currentFile)) {
                     foundFiles.add(currentFile);
                 }
@@ -764,7 +851,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     continue;
                 }
 
-                const markdownText = await response.text();
+                const markdownText = await fetchDocumentText(currentFile);
                 if (shouldIgnoreDocumentContent("md", markdownText)) {
                     continue; // Ignorer ce fichier
                 }
@@ -792,9 +879,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderTree(files) {
         if (!files.length) {
             docsTree.innerHTML = "<p class=\"group-title\">Aucun document détecté.</p>";
-            if (window.lucide) {
-                lucide.createIcons();
-            }
+            refreshIcons(docsTree);
             return;
         }
 
@@ -815,7 +900,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         const activeClass = path === activePath ? "active" : "";
                         const label = formatDocLabel(path);
                         return `
-                            <button type="button" class="doc-item ${activeClass}" data-path="${path}" style="animation-delay:${idx * 22}ms" aria-label="Ouvrir ${escapeHtml(label)}">
+                            <button type="button" class="doc-item ${activeClass}" data-path="${escapeHtml(path)}" style="animation-delay:${idx * 22}ms" aria-label="Ouvrir ${escapeHtml(label)}">
                                 <span class="left">
                                     <i data-lucide="${iconByExtension(path)}"></i>
                                     <span class="title">${escapeHtml(label)}</span>
@@ -837,7 +922,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 return `
                     <section class="tree-group ${collapsedClass}" data-group="${escapeHtml(group)}" aria-label="${escapeHtml(group)}">
-                        <button type="button" class="group-title" data-group-toggle="${escapeHtml(group)}" aria-label="Afficher ou masquer ${escapeHtml(group)}">
+                        <button type="button" class="group-title" data-group-toggle="${escapeHtml(group)}" aria-expanded="${isCollapsed ? "false" : "true"}" aria-label="Afficher ou masquer ${escapeHtml(group)}">
                             <span class="group-meta">
                                 <i data-lucide="${chevron}"></i>
                                 <span>${escapeHtml(group)}</span>
@@ -851,42 +936,44 @@ document.addEventListener("DOMContentLoaded", () => {
             .join("");
 
         docsTree.innerHTML = html;
-
-        docsTree.querySelectorAll(".doc-item").forEach((button) => {
-            button.addEventListener("click", () => {
-                const path = button.getAttribute("data-path");
-                if (path) {
-                    loadDocument(path);
-                }
-            });
-        });
-
-        docsTree.querySelectorAll("[data-group-toggle]").forEach((button) => {
-            button.addEventListener("click", () => {
-                const group = button.getAttribute("data-group-toggle");
-                if (!group) {
-                    return;
-                }
-                if (collapsedGroups.has(group)) {
-                    collapsedGroups.delete(group);
-                } else {
-                    collapsedGroups.add(group);
-                }
-                renderTree(allFiles);
-            });
-        });
-
-        if (window.lucide) {
-            lucide.createIcons();
-        }
+        refreshIcons(docsTree);
     }
+
+    // Délégation d'événements : un seul écouteur pour tout l'arbre, installé
+    // une fois, au lieu d'un écouteur par document recréé à chaque rendu.
+    // Le repli/dépli d'un groupe bascule juste une classe (le CSS fait
+    // pivoter le chevron), sans re-rendre tout l'arbre ni ses icônes.
+    docsTree.addEventListener("click", (event) => {
+        const toggle = event.target.closest("[data-group-toggle]");
+        if (toggle) {
+            const group = toggle.getAttribute("data-group-toggle");
+            const section = toggle.closest(".tree-group");
+            if (!group || !section) {
+                return;
+            }
+            const isCollapsed = section.classList.toggle("collapsed");
+            if (isCollapsed) {
+                collapsedGroups.add(group);
+            } else {
+                collapsedGroups.delete(group);
+            }
+            toggle.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
+            return;
+        }
+        const item = event.target.closest(".doc-item");
+        if (item && item.dataset.path) {
+            loadDocument(item.dataset.path);
+        }
+    });
 
     function updateActiveTreeItem() {
         docsTree.querySelectorAll(".doc-item").forEach((btn) => {
-            if (btn.dataset.path === activePath) {
-                btn.classList.add("active");
+            const isActive = btn.dataset.path === activePath;
+            btn.classList.toggle("active", isActive);
+            if (isActive) {
+                btn.setAttribute("aria-current", "true");
             } else {
-                btn.classList.remove("active");
+                btn.removeAttribute("aria-current");
             }
         });
     }
@@ -952,6 +1039,15 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }
             });
+        });
+    }
+
+    function enhanceImages() {
+        renderArea.querySelectorAll("img").forEach((img) => {
+            if (!img.hasAttribute("loading")) {
+                img.setAttribute("loading", "lazy");
+            }
+            img.setAttribute("decoding", "async");
         });
     }
 
@@ -1072,20 +1168,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 try {
                     await copyText(codeText);
                     copyBtn.innerHTML = '<i data-lucide="check"></i>Copié';
-                    if (window.lucide) {
-                        lucide.createIcons();
-                    }
+                    refreshIcons(copyBtn);
                     setTimeout(() => {
                         copyBtn.innerHTML = '<i data-lucide="copy"></i>Copier';
-                        if (window.lucide) {
-                            lucide.createIcons();
-                        }
+                        refreshIcons(copyBtn);
                     }, 1600);
                 } catch {
                     copyBtn.innerHTML = '<i data-lucide="x"></i>Échec';
-                    if (window.lucide) {
-                        lucide.createIcons();
-                    }
+                    refreshIcons(copyBtn);
                 }
             });
 
@@ -1109,13 +1199,48 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    function highlightCodeBlocks() {
+    // Highlight.js (~125 Ko) n'est chargé qu'à la demande, la première
+    // fois qu'un document contenant des blocs de code est ouvert, au lieu
+    // d'être téléchargé à chaque visite même pour un simple TSV.
+    let hljsPromise = null;
+
+    function loadHighlightJs() {
+        if (window.hljs) {
+            return Promise.resolve();
+        }
+        if (!hljsPromise) {
+            const loadScript = (src) => new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.src = src;
+                script.onload = resolve;
+                script.onerror = reject;
+                document.head.appendChild(script);
+            });
+            hljsPromise = loadScript("https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js")
+                .then(() => loadScript("https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/languages/http.min.js"))
+                .catch(() => {
+                    // CDN injoignable : le code reste affiché sans couleurs,
+                    // et un prochain document pourra retenter le chargement.
+                    hljsPromise = null;
+                });
+        }
+        return hljsPromise;
+    }
+
+    async function highlightCodeBlocks() {
+        const codeNodes = Array.from(renderArea.querySelectorAll("pre code:not([data-highlighted])"));
+        if (!codeNodes.length) {
+            return;
+        }
+        await loadHighlightJs();
         if (!window.hljs) {
             return;
         }
-        const codeNodes = Array.from(renderArea.querySelectorAll("pre code"));
         codeNodes.forEach((node) => {
-            hljs.highlightElement(node);
+            // Le nœud a pu être remplacé entre-temps (autre document ouvert).
+            if (node.isConnected && !node.dataset.highlighted) {
+                hljs.highlightElement(node);
+            }
         });
     }
 
@@ -1190,27 +1315,31 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    // Jeton anti-course : si l'utilisateur clique vite sur plusieurs
+    // documents, seul le dernier demandé doit s'afficher, même si un
+    // téléchargement précédent se termine après lui.
+    let loadToken = 0;
+
     async function loadDocument(path, options = {}) {
         const { updateHistory = true, historyMode = "push", section = "" } = options;
         const safePath = sanitizePath(path);
         const ext = getFileExtension(safePath);
+        const token = ++loadToken;
         activePath = safePath;
 
         updateActiveTreeItem();
         renderLoading("Chargement du document...");
 
         try {
-            const response = await fetch(encodePath(safePath), { cache: "no-store" });
-            if (!response.ok) {
-                throw new Error("Fichier introuvable");
+            const payload = await fetchDocumentText(safePath);
+            if (token !== loadToken) {
+                return;
             }
-
-            const payload = await response.text();
             renderArea.className = `markdown-render format-${ext || "plain"}`;
 
             if (!payload.trim()) {
                 renderArea.innerHTML = renderEmptyFileMessage(ext);
-            } else if (ext === "md") {
+            } else if (ext === "md" && window.marked && window.DOMPurify) {
                 const rendered = marked.parse(payload);
                 const sanitized = DOMPurify.sanitize(rendered, {
                     USE_PROFILES: { html: true }
@@ -1218,6 +1347,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 renderArea.innerHTML = sanitized;
                 normalizeAnchors();
                 enhanceExternalLinks();
+                enhanceImages();
+            } else if (ext === "md") {
+                // marked ou DOMPurify injoignable (CDN en panne) : on affiche
+                // le Markdown en texte brut échappé plutôt que rien du tout,
+                // et sans jamais injecter de HTML non sanitisé.
+                renderArea.innerHTML = `<pre>${escapeHtml(payload)}</pre>`;
             } else if (ext === "csv" || ext === "tsv") {
                 renderArea.innerHTML = renderCsvTable(payload, ext === "tsv" ? "\t" : "");
             } else {
@@ -1225,17 +1360,22 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             enhanceTables();
-            highlightCodeBlocks();
+            // Attendre le surlignage (chargement CDN à la demande) avant de
+            // capturer le HTML d'origine ci-dessous, sinon les nœuds de
+            // code sont remplacés entre-temps et le surlignage est perdu.
+            await highlightCodeBlocks();
+            if (token !== loadToken) {
+                return;
+            }
             enhanceCodeBlocks(safePath);
 
             docTitle.textContent = formatDocLabel(safePath);
             persistLastDoc(safePath);
 
-            if (window.lucide) {
-                lucide.createIcons();
-            }
+            refreshIcons(renderArea);
 
             originalMarkdownContent = renderArea.innerHTML;
+            lastColoringKey = null;
             applyAccessibilitySettings();
 
             if (closeDocumentButton) {
@@ -1262,9 +1402,28 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }, 0);
             }
-        } catch {
+        } catch (error) {
+            if (token !== loadToken) {
+                return;
+            }
             docTitle.textContent = "Document indisponible";
-            createStatus("error-state", "404 - Fichier introuvable", `Le document ${safePath} n'a pas pu être chargé.`);
+            const isNotFound = error && error.status === 404;
+            createStatus(
+                "error-state",
+                isNotFound ? "404 - Fichier introuvable" : "Chargement impossible",
+                isNotFound
+                    ? `Le document ${safePath} n'existe pas ou a été déplacé.`
+                    : `Le document ${safePath} n'a pas pu être chargé (réseau indisponible ?).`
+            );
+            const retryButton = document.createElement("button");
+            retryButton.type = "button";
+            retryButton.className = "btn-primary";
+            retryButton.textContent = "Réessayer";
+            retryButton.addEventListener("click", () => loadDocument(safePath, options));
+            const statusBox = renderArea.querySelector(".error-state");
+            if (statusBox) {
+                statusBox.appendChild(retryButton);
+            }
         }
     }
 
@@ -1312,6 +1471,7 @@ document.addEventListener("DOMContentLoaded", () => {
         menuToggle.addEventListener("click", () => {
             appShell.classList.add("sidebar-open");
             mobileDim.classList.add("visible");
+            menuToggle.setAttribute("aria-expanded", "true");
             if (hasConsent) {
                 localStorage.setItem(MENU_OPEN_KEY, "1");
             }
@@ -1321,6 +1481,7 @@ document.addEventListener("DOMContentLoaded", () => {
             closeMenuButton.addEventListener("click", () => {
                 appShell.classList.remove("sidebar-open");
                 mobileDim.classList.remove("visible");
+                menuToggle.setAttribute("aria-expanded", "false");
                 if (hasConsent) {
                     localStorage.setItem(MENU_OPEN_KEY, "0");
                 }
@@ -1359,7 +1520,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const shellRect = appShell.getBoundingClientRect();
             const proposedWidth = event.clientX - shellRect.left;
-            setSidebarWidth(proposedWidth);
+            // Pas d'écriture localStorage à chaque pixel du glisser :
+            // la sauvegarde se fait au pointerup.
+            setSidebarWidth(proposedWidth, false);
         });
 
         sidebarResizer.addEventListener("pointerup", (event) => {
@@ -1369,6 +1532,10 @@ document.addEventListener("DOMContentLoaded", () => {
             isResizingSidebar = false;
             appShell.classList.remove("resizing");
             sidebarResizer.releasePointerCapture(event.pointerId);
+            const finalWidth = parseInt(appShell.style.getPropertyValue("--sidebar-width")) || 0;
+            if (finalWidth > 0) {
+                setSidebarWidth(finalWidth, true);
+            }
         });
 
         openLegal.addEventListener("click", () => openLegalModal("legal"));
@@ -1431,17 +1598,25 @@ document.addEventListener("DOMContentLoaded", () => {
             mobileDim.classList.remove("visible");
         }, true);
 
+        let resizeRaf = null;
         window.addEventListener("resize", () => {
-            if (window.innerWidth > 980) {
-                appShell.classList.remove("sidebar-open");
-                mobileDim.classList.remove("visible");
+            if (resizeRaf) {
+                return;
             }
-            applyDesktopSidebarState();
-            // Recalculer les limites du sidebar lors du redimensionnement de la fenêtre
-            const currentWidth = parseInt(appShell.style.getPropertyValue("--sidebar-width")) || 0;
-            if (currentWidth > 0) {
-                setSidebarWidth(currentWidth);
-            }
+            resizeRaf = requestAnimationFrame(() => {
+                resizeRaf = null;
+                if (window.innerWidth > 980) {
+                    appShell.classList.remove("sidebar-open");
+                    mobileDim.classList.remove("visible");
+                    menuToggle.setAttribute("aria-expanded", "false");
+                }
+                applyDesktopSidebarState();
+                // Recalculer les limites du sidebar lors du redimensionnement de la fenêtre
+                const currentWidth = parseInt(appShell.style.getPropertyValue("--sidebar-width")) || 0;
+                if (currentWidth > 0) {
+                    setSidebarWidth(currentWidth, false);
+                }
+            });
         });
 
         window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
@@ -1479,7 +1654,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         }));
                     }
                 }, 500);
-            });
+            }, { passive: true });
         }
     }
 
@@ -1722,15 +1897,27 @@ document.addEventListener("DOMContentLoaded", () => {
         return ["SCRIPT", "STYLE", "PRE", "CODE", "TEXTAREA"].includes(tag);
     }
 
+    // Dernière colorisation appliquée : permet de ne re-rendre le document
+    // que si le mode change vraiment. Avant, chaque mouvement de curseur
+    // (taille, luminosité...) restaurait tout le HTML du document et
+    // reparcourait chaque nœud texte, en détruisant au passage les
+    // écouteurs des boutons Copier/Télécharger des blocs de code.
+    let lastColoringKey = null;
+
     function applyLireCouleurColoring() {
         if (originalMarkdownContent === null) {
             return;
         }
 
-        restoreOriginalMarkdownContent();
-
         const coloringMode = document.querySelector('input[name="coloring-mode"]:checked')?.value || "none";
         const applySilentLetters = accessibilityControls.silentLetters.checked;
+        const coloringKey = `${coloringMode}|${applySilentLetters}|${originalMarkdownContent.length}|${activePath}`;
+        if (coloringKey === lastColoringKey) {
+            return;
+        }
+        lastColoringKey = coloringKey;
+
+        restoreOriginalMarkdownContent();
 
         if (coloringMode === "none" && !applySilentLetters) {
             return;
@@ -1930,6 +2117,12 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    let saveAccessibilityTimeout;
+    function saveAccessibilitySettingsDebounced() {
+        clearTimeout(saveAccessibilityTimeout);
+        saveAccessibilityTimeout = setTimeout(saveAccessibilitySettings, 300);
+    }
+
     function saveAccessibilitySettings() {
         const storage = hasConsent ? localStorage : sessionStorage;
         const settings = {};
@@ -2017,7 +2210,7 @@ document.addEventListener("DOMContentLoaded", () => {
         accessibilityControls[key].addEventListener("input", (e) => {
             updateRangeDisplay(e.target, rangeDisplays[key]);
             applyAccessibilitySettings();
-            saveAccessibilitySettings();  // Sauvegarde automatique
+            saveAccessibilitySettingsDebounced();  // Sauvegarde automatique débouncée
         });
     });
 
@@ -2065,7 +2258,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ["fontFamily", "monochrome", "readingMask", "silentLetters"].forEach(key => {
         accessibilityControls[key].addEventListener("change", () => {
             applyAccessibilitySettings();
-            saveAccessibilitySettings();  // Sauvegarde automatique
+            saveAccessibilitySettingsDebounced();  // Sauvegarde automatique débouncée
         });
     });
 
@@ -2082,9 +2275,7 @@ document.addEventListener("DOMContentLoaded", () => {
     applyAccessibilitySettings();
     setSidebarTab("docs");
 
-    if (window.lucide) {
-        lucide.createIcons();
-    }
+    refreshIcons();
 
     initializeApp();
 });

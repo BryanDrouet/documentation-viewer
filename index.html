@@ -21,12 +21,20 @@
     <title>Documentation Viewer | Stage</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Literata:opsz,wght@7..72,450;7..72,600&family=Lexend:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <!-- Literata retirée : chargée mais jamais utilisée dans style.css.
+         Lexend ne sert qu'à l'option d'accessibilité, le navigateur ne
+         télécharge ses fichiers que si elle est sélectionnée. -->
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Lexend:wght@400;500;700&display=swap" rel="stylesheet">
     <link id="hljs-light-theme" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github.min.css">
     <link id="hljs-dark-theme" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" disabled>
-    <script>document.write('<link rel="stylesheet" href="style.css?v='+Date.now()+'">'); </script>
+    <!-- Version figée (à incrémenter à chaque modification de style.css) :
+         l'ancien cache-busting en Date.now() forçait un retéléchargement
+         complet à chaque visite et bloquait le rendu via document.write. -->
+    <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
+    <a class="skip-link" href="#content">Aller au contenu</a>
     <div class="page-bg" aria-hidden="true">
         <div class="orb orb-1"></div>
         <div class="orb orb-2"></div>
@@ -223,7 +231,7 @@
 
         <main class="content" id="content" aria-label="Contenu du document">
             <header class="content-head">
-                <button id="menu-toggle" name="menu-toggle" type="button" class="icon-btn mobile-only" aria-label="Afficher ou masquer la navigation">
+                <button id="menu-toggle" name="menu-toggle" type="button" class="icon-btn mobile-only" aria-label="Afficher ou masquer la navigation" aria-controls="sidebar" aria-expanded="false">
                     <i data-lucide="menu"></i>
                 </button>
 
@@ -280,11 +288,17 @@
         </div>
     </aside>
 
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/highlight.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/languages/http.min.js"></script>
-    <script>document.write('<script defer src="script.js?v='+Date.now()+'"><\/script>'); </script>
+    <!-- Scripts différés (defer) et versions épinglées, tous servis par le
+         même CDN : plus de blocage du rendu, plus de surprise si une
+         librairie publie une version incompatible (lucide@latest et
+         marked non épinglé changeaient tout seuls). DOMPurify mis à jour
+         3.1.6 -> 3.5.1 pour les correctifs de sécurité. -->
+    <!-- Icônes Lucide embarquées dans script.js (22 icônes, ~3,4 Ko)
+         au lieu de la librairie complète en CDN (528 Ko). -->
+    <script defer src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js"></script>
+    <!-- Highlight.js est chargé à la demande par script.js, uniquement
+         si le document ouvert contient des blocs de code. -->
+    <script defer src="script.js?v=2"></script>
 </body>
 </html>
