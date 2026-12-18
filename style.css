@@ -30,28 +30,32 @@
 /* ====== OPEN DYSLEXIC - Polices locales ====== */
 @font-face {
     font-family: 'Open Dyslexic';
-    src: url('fonts/OpenDyslexic-Regular.ttf') format('truetype');
+    src: url('fonts/OpenDyslexic-Regular.woff2') format('woff2'), url('fonts/OpenDyslexic-Regular.ttf') format('truetype');
+    font-display: swap;
     font-weight: normal;
     font-style: normal;
 }
 
 @font-face {
     font-family: 'Open Dyslexic';
-    src: url('fonts/OpenDyslexic-Bold.ttf') format('truetype');
+    src: url('fonts/OpenDyslexic-Bold.woff2') format('woff2'), url('fonts/OpenDyslexic-Bold.ttf') format('truetype');
+    font-display: swap;
     font-weight: bold;
     font-style: normal;
 }
 
 @font-face {
     font-family: 'Open Dyslexic';
-    src: url('fonts/OpenDyslexic-Italic.ttf') format('truetype');
+    src: url('fonts/OpenDyslexic-Italic.woff2') format('woff2'), url('fonts/OpenDyslexic-Italic.ttf') format('truetype');
+    font-display: swap;
     font-weight: normal;
     font-style: italic;
 }
 
 @font-face {
     font-family: 'Open Dyslexic';
-    src: url('fonts/OpenDyslexic-BoldItalic.ttf') format('truetype');
+    src: url('fonts/OpenDyslexic-BoldItalic.woff2') format('woff2'), url('fonts/OpenDyslexic-BoldItalic.ttf') format('truetype');
+    font-display: swap;
     font-weight: bold;
     font-style: italic;
 }
@@ -1968,5 +1972,36 @@ body[data-theme="dark"].accessibility-alternate-words .word:nth-child(even) {
         color: #ffb6d2;
         background: rgba(122, 30, 85, 0.5);
         font-weight: 500;
+    }
+}
+
+/* ====== OPTIMISATION / ACCESSIBILITÉ (ajouts, design inchangé) ====== */
+
+/* Lien d'évitement : invisible sauf au focus clavier. */
+.skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 100;
+    padding: 0.6rem 1rem;
+    background: var(--surface-strong);
+    color: var(--text-main);
+    border-radius: 0 0 var(--radius-lg) 0;
+}
+
+.skip-link:focus-visible {
+    left: 0;
+}
+
+/* Respecter le réglage système "réduire les animations" : les orbes en
+   arrière-plan animent en boucle et les transitions sont partout. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }
